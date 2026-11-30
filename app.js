@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=98';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=99';
 import * as R from './rules.js?v=92';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=98';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=99';
 
 // replaceChildren は null を文字の「null」にしてしまうため、空の要素は取り除く
 const _rc = Element.prototype.replaceChildren;
@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-98'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-99'),
   ]);
 }
 
@@ -233,6 +233,76 @@ function loginView() {
 }
 
 // ---------- HOME ----------
+// ---------- BASE残高(振込待ち) ----------
+// BASEの売上は、BASEから振り込まれるまでバンド金ではない。売れた分は「BASE残高」に入り、振込を記録するとバンド金に移る。
+function basePayoutModal(balance, after) {
+  const date = h('input', { type: 'date', value: ymd() });
+  const amt = amountField(balance > 0 ? balance : '');
+  const fee = amountField(0); let feeTouched = false;
+  const memo = h('input', { type: 'text', placeholder: '例: 11/30振込分', autocomplete: 'off' });
+  const msg = h('p', { class: 'form-err', role: 'alert' });
+  const sum = h('div', { class: 'lsub', style: 'font-weight:700' });
+  const guess = a => (a > 0 ? 250 + (a < 20000 ? 500 : 0) : 0);
+  const up = () => { if (!feeTouched) fee.set(guess(amt.get())); const g = amt.get() - fee.get(); sum.textContent = g > 0 ? `銀行に入るのは ${yen(g)}、バンド金は ${yen(g)} 増えます` : ''; };
+  amt.el.addEventListener('input', up); fee.el.addEventListener('input', () => { feeTouched = true; up(); });
+  const go = h('button', { class: 'btn big in', onclick: async () => {
+    msg.textContent = '';
+    const a = amt.get(), f = fee.get();
+    if (!(a > 0)) { msg.textContent = '振込の金額を入れてください'; return; }
+    if (a > balance) { msg.textContent = `BASE残高(${yen(balance)})より大きくなっています。先に「残高を合わせる」で実際の残高に直してください`; return; }
+    if (f > a) { msg.textContent = '手数料が振込額より大きくなっています'; return; }
+    if (!state.by) { await pickBy(true); if (!state.by) return; }
+    go.disabled = true;
+    try { await api.basePayout({ date: date.value, amount: a, fee: f, memo: memo.value.trim(), by: state.by }); m.close(); getFx(`+${yen(a - f)}`, 'BASEから振込'); after(); }
+    catch (e) { msg.textContent = errMsg(e); go.disabled = false; }
+  } }, '🏦 振込を記録する');
+  const m = modal([h('h3', {}, '🏦 BASEからの振込を記録'),
+    h('p', { class: 'muted' }, `いまのBASE残高: ${yen(balance)}。振込を申請した額を入れると、その分がバンド金に移ります。手数料は出費に入ります。`),
+    field('振込の日', date), field('振込を申請した額（BASE残高から引かれる額）', amt.el), field('手数料（事務手数料・振込手数料）', fee.el, '2万円未満は事務手数料500円、振込手数料は250円が目安です。BASEの「振込申請」の明細にある実際の額に直してください'),
+    sum, field('メモ（任意）', memo), msg, go]);
+  up();
+}
+function baseAdjustModal(balance, after) {
+  const date = h('input', { type: 'date', value: ymd() });
+  const tgt = amountField(balance > 0 ? balance : '');
+  const msg = h('p', { class: 'form-err', role: 'alert' });
+  let mode = 'fee';
+  const note = h('div', { class: 'lsub', style: 'margin:6px 0;white-space:pre-wrap' });
+  const modeBox = h('div', { class: 'field', style: 'display:none' }, h('span', { class: 'field-label' }, '記録より少なかった理由は？'),
+    chips([{ id: 'fee', label: '手数料などで減った', sub: '出費にする' }, { id: 'back', label: 'バンド金に戻す', sub: '振込済みだった' }], 'fee', id => { mode = id; up(); }));
+  const up = () => {
+    const d = tgt.raw() === '' ? 0 : tgt.get() - balance;
+    modeBox.style.display = tgt.raw() !== '' && d < 0 ? '' : 'none';
+    note.textContent = tgt.raw() === '' ? '' : d > 0 ? `BASE残高を ${yen(d)} 増やします。バンド金が ${yen(d)} 減ります。\n（最初の登録のときは、すでにバンド金に入っていたBASEの売上を、残高に付け替えることになります）` : d < 0 ? (mode === 'fee' ? `BASE残高を ${yen(-d)} 減らし、手数料の出費にします。バンド金は変わりません。` : `BASE残高を ${yen(-d)} 減らし、バンド金を ${yen(-d)} 増やします。`) : 'ずれはありません。';
+  };
+  tgt.el.addEventListener('input', up);
+  const go = h('button', { class: 'btn big', onclick: async () => {
+    msg.textContent = '';
+    if (tgt.raw() === '') { msg.textContent = 'BASEの残高を入れてください(0円なら0)'; return; }
+    const d = tgt.get() - balance;
+    if (d === 0) { m.close(); return; }
+    if (!state.by) { await pickBy(true); if (!state.by) return; }
+    go.disabled = true;
+    try {
+      if (d < 0 && mode === 'fee') await api.basePayout({ date: date.value, amount: -d, fee: -d, memo: 'BASE手数料など(残高の調整)', by: state.by });
+      else await api.baseAdjust({ date: date.value, target: tgt.get(), memo: '', by: state.by });
+      m.close(); toast('BASE残高を合わせました', 'ok'); after();
+    } catch (e) { msg.textContent = errMsg(e); go.disabled = false; }
+  } }, '合わせる');
+  const m = modal([h('h3', {}, '⚖️ BASE残高を合わせる'),
+    h('p', { class: 'muted' }, `バンクエの記録上のBASE残高: ${yen(balance)}。BASEの管理画面に出ている「売上金」(振込申請できる額)を入れてください。`),
+    field('実際のBASE残高', tgt.el), field('日付', date), modeBox, note, msg, go]);
+  up();
+}
+function baseCard(d, after) {
+  return h('section', { class: 'card' }, h('div', { class: 'cap' }, '🛒 BASE残高（振込待ち）'),
+    h('div', { class: 'big' + (d.base < 0 ? ' neg' : ''), style: 'font-size:28px' }, yen(d.base || 0)),
+    h('p', { class: 'hint' }, 'BASEで売れた分は、振込まではバンド金に入りません。振込を記録すると、バンド金に移ります。'),
+    h('div', { class: 'duo', style: 'margin-top:8px' },
+      h('button', { class: 'btn small', disabled: !(d.base > 0), onclick: () => basePayoutModal(d.base, after) }, '🏦 振込を記録'),
+      h('button', { class: 'btn small ghost', onclick: () => baseAdjustModal(d.base || 0, after) }, '⚖️ 残高を合わせる')));
+}
+
 async function homeView() {
   const my = ++renderId;
   const body = h('div', {}, loading());
@@ -261,6 +331,7 @@ async function homeView() {
             h('button', { class: 'undo', onclick: async () => { if (await confirmBox('今回はとばす？', `${r.name} ${dshow(r.next_due)} 分は記録せず、次の回に進めます。`, 'とばす')) { try { await api.postRecurring({ rule: r.id, date: String(r.next_due).slice(0, 10), skip: true, by: state.by }); homeView(); } catch (e) { toast(errMsg(e), 'err'); } } } }, 'とばす'))))) : null,
       !DEMO && (bd == null || bd >= 30) ? h('a', { class: 'card', href: '#/backup', style: 'display:block' }, h('div', { class: 'cap' }, '💾 バックアップ'), h('p', { class: 'hint' }, bd == null ? 'まだバックアップを作っていません。タップして作る' : `最後のバックアップから${bd}日たっています。タップして作る`)) : null,
       h('section', { class: 'card fund' }, h('div', { class: 'cap' }, '💰 現在のWiθ資金'), h('div', { class: 'big' + (d.fund < 0 ? ' neg' : '') }, yen(d.fund))),
+      baseCard(d, homeView),
       h('section', { class: 'card' }, h('div', { class: 'cap' }, '📈 THIS MONTH'),
         h('div', { class: 'trio' },
           h('div', {}, h('small', {}, '売上'), h('b', { class: 'pos' }, yen(d.month.income))),
@@ -473,6 +544,7 @@ async function loanView(mode) {
 const KIND = {
   income: ['💰', '収入', 1], expense_fund: ['💸', '支出', -1], expense_advanced: ['🧾', '立替', -1], loan: ['👤', '貸した', -1], loan_repay: ['💵', '返済', 1],
   reimburse: ['🔁', '立替を返した', -1], offset: ['⚖️', '相殺', 0], opening_fund: ['🏁', '初期残高', 1], opening_receivable: ['🏁', '初期の借入', 0], opening_payable: ['🏁', '初期の未払い', 0],
+  base_hold: ['🛒', 'BASE残高へ', -1], base_release: ['🏦', 'BASEから振込', 1],
 };
 const timeJst = iso => { try { return new Date(iso).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour12: false }); } catch { return ''; } };
 async function historyView(limit = 80) {
@@ -726,7 +798,7 @@ async function saleView(channel, liveId) {
   const lines = []; // {v, p, qty, price}
   let receivedTouched = false;
   const received = amountField();
-  const memo = h('input', { type: 'text', placeholder: isBase ? '例: 10/5入金分' : isLive ? '例: 物販 手売り分' : '例: ジミーさん 手売り', autocomplete: 'off' });
+  const memo = h('input', { type: 'text', placeholder: isBase ? '例: 注文番号・お客さんの名前' : isLive ? '例: 物販 手売り分' : '例: ジミーさん 手売り', autocomplete: 'off' });
   const date = h('input', { type: 'date', value: isLive ? String(live.live_date).slice(0, 10) : ymd() });
   const msg = h('p', { class: 'form-err', role: 'alert' });
   const linesBox = h('div', {}); const sumBox = h('div', { class: 'card mini' });
@@ -786,7 +858,7 @@ async function saleView(channel, liveId) {
     msg.textContent = '';
     if (!lines.length) { msg.textContent = '商品を1つ以上選んでください'; return; }
     const t = total(); const r = received.get();
-    if (isBase ? !(r > 0) : received.raw() === '') { msg.textContent = isBase ? '入金された金額を入れてください' : '受け取った金額を入れてください(タダなら0)'; return; }
+    if (isBase ? !(r > 0) : received.raw() === '') { msg.textContent = isBase ? 'BASE残高に入る金額を入れてください' : '受け取った金額を入れてください(タダなら0)'; return; }
     if (!isBase && r > t) { msg.textContent = '受け取った額が定価の合計より大きくなっています。売価を直してください'; return; }
     if (isBase && r > t) { msg.textContent = '入金額が売上より大きくなっています。確認してください'; return; }
     if (!state.by) { await pickBy(true); if (!state.by) return; }
@@ -795,15 +867,16 @@ async function saleView(channel, liveId) {
       const ln = lines.map(l => ({ variant_id: l.v.id, qty: l.qty, unit_price: l.price }));
       if (isLive) await api.liveMerchSale({ live: liveId, date: date.value, lines: ln, received: r, memo: memo.value.trim(), by: state.by });
       else await api.merchSale({ channel, date: date.value, lines: ln, received: r, memo: memo.value.trim(), by: state.by });
-      getFx(r > 0 ? `+${yen(r)}` : '0円', r > 0 ? 'MONEY GET!' : 'GIFT');
+      getFx(r > 0 ? `+${yen(r)}` : '0円', isBase ? 'BASE残高へ' : r > 0 ? 'MONEY GET!' : 'GIFT');
       location.hash = isLive ? '#/live?id=' + liveId : '#/home';
     } catch (e) { msg.textContent = errMsg(e); submit.disabled = false; }
   });
   body.replaceChildren(h('div', { class: 'form' },
+    isBase ? h('p', { class: 'hint' }, 'BASEで売れたら記録します。受け取る金額は「BASE残高」に入り、BASEから振り込まれたときにホームの「振込を記録」を押すと、バンド金になります。') : null,
     isLive ? h('p', { class: 'hint' }, `${live.event_name}(${dshow(live.live_date)})の物販です。Airレジの売上CSVから取り込む分は、ここで入れると二重になります。Airレジを使わなかった分だけ入れてください。`) : null,
     field('売った商品', h('div', {}, linesBox)), sumBox, note,
     field('商品を追加', q), list,
-    field(isBase ? 'BASEから入金された金額' : '受け取った金額', received.el, isBase ? '売上との差が手数料になります' : '値引きしたときは、受け取った額に直してください'),
+    field(isBase ? 'BASE残高に入る金額（売上−手数料）' : '受け取った金額', received.el, isBase ? '売上との差が手数料になります。クーポンやPAY IDなどで金額が違うときは、BASEの注文画面に出ている実際の額にしてください' : '値引きしたときは、受け取った額に直してください'),
     isBase ? null : h('div', { class: 'chips' },
       h('button', { type: 'button', class: 'chip', onclick: () => { receivedTouched = false; redraw(); } }, '定価どおり'),
       h('button', { type: 'button', class: 'chip', onclick: () => {

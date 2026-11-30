@@ -23,6 +23,8 @@ export const EFFECT = {
   reimburse:          a => ({ fund: -a, payable: -a }),
   offset:             a => ({ recv: -a, payable: -a }),
   opening_fund:       a => ({ fund: +a }),
+  base_hold:          a => ({ fund: -a, base: +a }),
+  base_release:       a => ({ fund: +a, base: -a }),
   opening_receivable: a => ({ recv: +a }),
   opening_payable:    a => ({ payable: +a }),
 };
@@ -137,15 +139,19 @@ const real = {
   logout() { sessionClear(); },
   people: () => rest('people?select=*&is_active=eq.true&order=sort_order,name'),
   categories: () => rest('categories?select=*&is_active=eq.true&order=sort_order'),
+  async basePayout(o) { return rest('rpc/app_base_payout', { method: 'POST', body: { p_date: o.date, p_amount: o.amount, p_fee: o.fee || 0, p_memo: o.memo || null, p_by: o.by } }); },
+  async baseAdjust(o) { return rest('rpc/app_base_adjust', { method: 'POST', body: { p_date: o.date, p_target: o.target, p_memo: o.memo || null, p_by: o.by } }); },
   async home() {
-    const [fund, month, bal] = await Promise.all([
+    const [fund, month, bal, base] = await Promise.all([
       rest('v_fund_balance?select=fund'),
       rest(`v_monthly_summary?select=*&month=eq.${monthStart()}`),
       rest('v_person_balances?select=*&order=name'),
+      rest('v_base_balance?select=balance').catch(() => []),
     ]);
     const m = month[0] || { income: 0, expense: 0, profit: 0 };
     return {
       fund: Number(fund[0] ? fund[0].fund : 0),
+      base: Number(base[0] ? base[0].balance : 0),
       month: { income: Number(m.income), expense: Number(m.expense), profit: Number(m.profit) },
       balances: bal.map(b => ({ person_id: b.person_id, name: b.name, owes_withi: Number(b.owes_withi), withi_owes: Number(b.withi_owes) })),
     };
@@ -204,7 +210,9 @@ const real = {
   offset: e => rest('rpc/app_offset', { method: 'POST', body: { p_party: e.party_id, p_amount: e.amount, p_date: e.date, p_memo: e.memo || null, p_by: e.by } }),
   reverse: (id, by) => rest('rpc/app_reverse', { method: 'POST', body: { p_id: id, p_by: by } }),
   // 物販の売上(BASE・個別販売)を、注文・在庫・台帳へ一度に記録する
-  merchSale: o => rest('rpc/app_merch_sale', { method: 'POST', body: { p_channel: o.channel, p_date: o.date, p_lines: o.lines, p_received: o.received, p_memo: o.memo || null, p_customer: o.customer || null, p_by: o.by } }),
+  merchSale: o => o.channel === 'base'
+    ? rest('rpc/app_base_sale', { method: 'POST', body: { p_date: o.date, p_lines: o.lines, p_received: o.received, p_memo: o.memo || null, p_customer: o.customer || null, p_by: o.by } })
+    : rest('rpc/app_merch_sale', { method: 'POST', body: { p_channel: o.channel, p_date: o.date, p_lines: o.lines, p_received: o.received, p_memo: o.memo || null, p_customer: o.customer || null, p_by: o.by } }),
   // ---- Airレジ ----
   async airMap() { const r = await rest('air_item_map?select=menu_norm,type1_norm,type2_norm,variant_id'); return r; },
   airBaskets: () => rest('air_baskets?select=id,sale_date,txn_no,txn_stamp,total,item_count,live_id,date_mismatch,staff_name&order=sale_date.desc,txn_no.desc&limit=2000'),
@@ -543,6 +551,7 @@ const SG = [{ id: 's1', title: 'ウィズ', kind: 'original', artist: null, alia
       const pnls = E.filter(inM).map(e => sign(e) * ((eff(e).pnl) || 0));
       return {
         fund: sum('fund'),
+        base: sum('base'),
         month: { income: pnls.filter(x => x > 0).reduce((a, b) => a + b, 0), expense: -pnls.filter(x => x < 0).reduce((a, b) => a + b, 0), profit: pnls.reduce((a, b) => a + b, 0) },
         balances: P.map(p => ({ person_id: p.id, name: p.name, owes_withi: bal(p.id).recv, withi_owes: bal(p.id).payable })),
       };
@@ -705,6 +714,21 @@ const SG = [{ id: 's1', title: 'ウィズ', kind: 'original', artist: null, alia
     },
     async baseMaps() { await wait(); return []; },
     async baseLog() { await wait(); return []; },
+    async basePayout(o) {
+      await wait();
+      if (!(o.amount > 0)) throw new ApiError('振込の金額を入れてください');
+      if ((o.fee || 0) > o.amount) throw new ApiError('手数料が振込額より大きくなっています');
+      if (o.amount > sum('base')) throw new ApiError(`振込額(${o.amount}円)がBASE残高(${sum('base')}円)より大きくなっています。先に残高を合わせてください`);
+      add({ occurred_on: o.date, kind: 'base_release', amount: o.amount, memo: o.memo || 'BASEから振込', source: 'base' });
+      if (o.fee > 0) add({ occurred_on: o.date, kind: 'expense_fund', amount: o.fee, category_id: (CATS.find(c => c.name === '手数料') || {}).id, memo: 'BASE振込手数料', source: 'base' });
+    },
+    async baseAdjust(o) {
+      await wait();
+      const d = o.target - sum('base');
+      if (d > 0) add({ occurred_on: o.date, kind: 'base_hold', amount: d, memo: o.memo || 'BASE残高を合わせた', source: 'base' });
+      else if (d < 0) add({ occurred_on: o.date, kind: 'base_release', amount: -d, memo: o.memo || 'BASE残高を合わせた', source: 'base' });
+      return d;
+    },
     async merchSale(o) {
       await wait();
       const vs = allV(); let sales = 0;
@@ -717,6 +741,7 @@ const SG = [{ id: 's1', title: 'ウィズ', kind: 'original', artist: null, alia
       const label = o.lines.map(l => { const v = vs.find(x => x.id === l.variant_id); return `${v.product.name} ×${l.qty}`; }).join(' / ');
       if (o.channel === 'base' || o.received > 0) add({ occurred_on: o.date, kind: 'income', amount: o.channel === 'base' ? sales : o.received, category_id: cat(o.channel === 'base' ? 'BASE' : '物販(個別販売)'), memo: o.memo || label, merch_order_id: oid, source: o.channel });
       if (o.channel === 'base' && sales > o.received) add({ occurred_on: o.date, kind: 'expense_fund', amount: sales - o.received, category_id: cat('手数料'), memo: 'BASE手数料', merch_order_id: oid, source: 'base' });
+      if (o.channel === 'base' && o.received > 0) add({ occurred_on: o.date, kind: 'base_hold', amount: o.received, memo: 'BASE残高へ(振込待ち)', merch_order_id: oid, source: 'base' });
       let sts = 0;
       for (const l of o.lines) { const x = PR.flatMap(y => y.vars.map(v => ({ v, p: y.p }))).find(q => q.v.id === l.variant_id); x.v.stock -= l.qty; MV.unshift({ variant_id: l.variant_id, qty: -l.qty, reason: o.channel === 'base' ? 'sale_base' : 'sale_direct', occurred_on: o.date, memo: o.memo, order_id: oid }); if (x.p.co_share) sts += l.qty * l.unit_price * x.p.co_share * (o.channel === 'direct' && sales > 0 ? o.received / sales : 1); }
       if (sts > 0) add({ occurred_on: o.date, kind: 'expense_advanced', amount: Math.round(sts), category_id: cat('STS取り分'), memo: '共同物販の取り分 50%', payer_id: 'p5', merch_order_id: oid, source: o.channel });
