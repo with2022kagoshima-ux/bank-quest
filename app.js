@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-94'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-95'),
   ]);
 }
 
@@ -1534,19 +1534,20 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
   };
   const ttBox = h('div', { class: 'lsub', style: 'margin-top:6px' });
   const ttUpload = async (init, f) => {
-    const ch = init.chunk, n = init.total;
+    const ch = init.chunk, n = init.total, codes = [];
     for (let i = 0; i < n; i++) {
       const st = i * ch, en = i === n - 1 ? f.size : st + ch;
-      await new Promise((res, rej) => {
+      codes.push(await new Promise((res, rej) => {
         const x = new XMLHttpRequest(); x.open('PUT', init.uploadUrl);
         x.setRequestHeader('Content-Type', f.type || 'video/mp4');
         x.setRequestHeader('Content-Range', 'bytes ' + st + '-' + (en - 1) + '/' + f.size);
         x.upload.onprogress = e => { if (e.lengthComputable) ttBox.textContent = 'アップロード中… ' + Math.round((st + e.loaded * (en - st) / e.total) / f.size * 100) + '%'; };
-        x.onload = () => { if (x.status >= 200 && x.status < 300) res(); else rej(new Error('TikTokのエラー(' + x.status + ')')); };
+        x.onload = () => { if (x.status >= 200 && x.status < 300) res(x.status); else rej(new Error('TikTokのエラー(' + (i + 1) + '/' + n + '回目 ' + x.status + ' ' + String(x.responseText || '').slice(0, 120) + ')')); };
         x.onerror = () => rej(new Error('アップロードが途中で止まりました。電波のよい場所でもう一度お試しください'));
         x.send(f.slice(st, en));
-      });
+      }));
     }
+    return codes;
   };
   const ttWait = async (publishId, doneSet, tries) => {
     let status = '';
@@ -1616,10 +1617,10 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
       try {
         ttBox.textContent = '準備中…';
         const init = await api.ttpost(body);
-        await ttUpload(init, f);
+        const codes = await ttUpload(init, f);
         ttBox.textContent = 'TikTokで処理中…';
         const st = await ttWait(init.publishId, ['PUBLISH_COMPLETE'], 30);
-        ttBox.textContent = st === 'PUBLISH_COMPLETE' ? 'TikTokに投稿できました。' : 'TikTokで処理中です。しばらくするとTikTokに反映されます。';
+        ttBox.textContent = st === 'PUBLISH_COMPLETE' ? 'TikTokに投稿できました。' : 'TikTokで処理中です（状態: ' + (st || '不明') + ' / 送信結果: ' + codes.join(',') + '）。数分たっても動画が再生できない場合は、この表示を教えてください。';
         await ttSaved(init);
         toast('TikTokに投稿しました', 'ok');
       } catch (e) { ttBox.textContent = ''; toast(errMsg(e), 'err'); }
