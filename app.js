@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-95'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-96'),
   ]);
 }
 
@@ -1838,7 +1838,7 @@ const liveTabs = new Map();
 const LIVE_FIELDS = {
   official_title: ['正式なライブ名', 'text'], open_time: ['開場(例 18:00)', 'text'], start_time: ['開演(例 18:30)', 'text'], end_time: ['終演(例 22:00)', 'text'],
   ticket_price: ['チケット料金', 'text'], performers: ['出演者(1行に1組)', 'area'], reserve_url: ['取り置き・予約フォームのURL', 'text'],
-  set_time: ['演奏時間(例 40min (19:30〜20:10))', 'text'], timetable: ['タイムテーブル(例: 14:00 搬入 / 16:30 リハ / 18:50 本番)', 'area'], reflection: ['反省・振り返り', 'area'], video_url: ['映像のリンク(YouTube限定公開・ドライブなど)', 'text'],
+  set_time: ['演奏時間(例 40min (19:30〜20:10))', 'text'], timetable: ['タイムテーブル(例: 14:00 搬入 / 16:30 リハ / 18:50 本番)', 'area'], reflection: ['反省・振り返り', 'area'], video_url: ['映像のリンク(iCloud・Googleドライブ・YouTubeなどの共有リンク)', 'text'],
 };
 function liveInfoModal(live, info, title, keys, done) {
   const els = keys.map(k => { const [label, type] = LIVE_FIELDS[k];
@@ -1956,6 +1956,7 @@ async function liveView(id) {
     const sec = (title, ...els) => h('section', { class: 'card' }, h('div', { class: 'cap' }, title), ...els);
     const lines = t => h('p', { class: 'pre' }, t);
     const editBtn = (label, fields) => conf ? null : h('button', { class: 'btn small ghost', style: 'margin-top:10px', onclick: () => liveInfoModal(l, info, label, fields, reload) }, '✏️ 編集');
+    const editAlways = (label, fields) => h('button', { class: 'btn small ghost', style: 'margin-top:10px', onclick: () => liveInfoModal(l, info, label, fields, reload) }, '✏️ 編集');
     const timeText = [info.open_time && 'OPEN ' + info.open_time, info.start_time && 'START ' + info.start_time, info.end_time && 'END ' + info.end_time].filter(Boolean).join(' / ');
     const announce = () => ['【LIVE INFO】', '', info.official_title || l.event_name, `📅 ${String(l.live_date).slice(0, 10).replaceAll('-', '/')}`, `📍 ${[l.venue_name, l.prefecture].filter(Boolean).join(' ')}`, timeText && `🕐 ${timeText}`, info.ticket_price && `🎫 ${info.ticket_price}`, info.performers && '\n出演:\n' + info.performers, info.reserve_url && `\n▼取り置き・予約\n${info.reserve_url}`].filter(x => x !== '' ? x : true).filter(x => x !== null && x !== undefined && x !== false).join('\n');
     const panes = {
@@ -1990,9 +1991,9 @@ async function liveView(id) {
       set: () => setlistPane(l, conf, songs, slItems, slRows, reload, info),
       refl: () => [
         sec('🔁 反省・振り返り', info.reflection ? lines(info.reflection) : h('p', { class: 'empty' }, 'まだ書かれていません。良かったこと・直したいこと・次への課題などを書いてください。'),
-          editBtn('反省・振り返り', ['reflection'])),
-        sec('🎥 全尺映像', info.video_url ? h('a', { class: 'btn big', style: 'display:block;text-align:center;text-decoration:none', href: info.video_url, target: '_blank', rel: 'noopener' }, '▶ 映像を開く') : h('p', { class: 'empty' }, 'リンクはまだありません。YouTubeの限定公開やGoogleドライブのリンクを貼ってください。'),
-          editBtn('全尺映像', ['video_url']))],
+          editAlways('反省・振り返り', ['reflection'])),
+        sec('🎥 全尺映像', info.video_url ? h('a', { class: 'btn big', style: 'display:block;text-align:center;text-decoration:none', href: info.video_url, target: '_blank', rel: 'noopener' }, '▶ 映像を開く') : h('p', { class: 'empty' }, 'リンクはまだありません。iCloudドライブやGoogleドライブなどの共有リンクを「編集」で貼ってください。'),
+          editAlways('全尺映像', ['video_url']))],
       money: () => moneyEls,
     };
     const TABS = [['money', '💰 収支'], ['info', '📣 告知'], ['day', '🕐 当日'], ['set', '🎵 セトリ'], ['refl', '🔁 反省']];
