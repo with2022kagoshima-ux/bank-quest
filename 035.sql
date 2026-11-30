@@ -1,0 +1,1 @@
+-- app_base_sale: p_ship_cost (actual shipping paid from BASE balance)

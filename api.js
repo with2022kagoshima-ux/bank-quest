@@ -211,7 +211,7 @@ const real = {
   reverse: (id, by) => rest('rpc/app_reverse', { method: 'POST', body: { p_id: id, p_by: by } }),
   // 物販の売上(BASE・個別販売)を、注文・在庫・台帳へ一度に記録する
   merchSale: o => o.channel === 'base'
-    ? rest('rpc/app_base_sale', { method: 'POST', body: { p_date: o.date, p_lines: o.lines, p_received: o.received, p_memo: o.memo || null, p_customer: o.customer || null, p_by: o.by, p_shipping: o.shipping || 0 } })
+    ? rest('rpc/app_base_sale', { method: 'POST', body: { p_date: o.date, p_lines: o.lines, p_received: o.received, p_memo: o.memo || null, p_customer: o.customer || null, p_by: o.by, p_shipping: o.shipping || 0, p_ship_cost: o.shipCost || 0 } })
     : rest('rpc/app_merch_sale', { method: 'POST', body: { p_channel: o.channel, p_date: o.date, p_lines: o.lines, p_received: o.received, p_memo: o.memo || null, p_customer: o.customer || null, p_by: o.by } }),
   // ---- Airレジ ----
   async airMap() { const r = await rest('air_item_map?select=menu_norm,type1_norm,type2_norm,variant_id'); return r; },
@@ -629,6 +629,7 @@ const SG = [{ id: 's1', title: 'ウィズ', kind: 'original', artist: null, alia
       const oid = 'o' + (++n); const cat = (g, f, nm) => (CATS.find(c => c.group_name === g && c.flow === f && c.name === nm) || {}).id;
       const label = o.lines.map(l => { const v = vs.find(x => x.id === l.variant_id); return `${v.product.name} ×${l.qty}`; }).join(' / ');
       if (o.received > 0) add({ occurred_on: o.date, kind: 'income', amount: o.received, category_id: cat(lv.kind, 'income', '物販売上'), memo: o.memo || label, live_id: o.live, merch_order_id: oid, source: 'live' });
+      if (o.channel === 'base' && o.shipCost > 0) { add({ occurred_on: o.date, kind: 'expense_fund', amount: o.shipCost, category_id: cat('発送・送料'), memo: 'BASE送料(BASE残高から引かれる)', merch_order_id: oid, source: 'base' }); add({ occurred_on: o.date, kind: 'base_release', amount: o.shipCost, memo: 'BASE送料(BASE残高から引かれる)', merch_order_id: oid, source: 'base' }); }
       let sts = 0;
       for (const l of o.lines) { const x = PR.flatMap(y => y.vars.map(v => ({ v, p: y.p }))).find(q => q.v.id === l.variant_id); x.v.stock -= l.qty; MV.unshift({ variant_id: l.variant_id, qty: -l.qty, reason: 'sale_direct', occurred_on: o.date, memo: o.memo, order_id: oid }); if (x.p.co_share) sts += l.qty * l.unit_price * x.p.co_share; }
       if (sts > 0) add({ occurred_on: o.date, kind: 'expense_advanced', amount: Math.round(sts * (sales > 0 ? o.received / sales : 1)), category_id: cat('general', 'expense', 'STS取り分'), memo: '共同物販の取り分 50%', payer_id: 'p5', live_id: o.live, merch_order_id: oid, source: 'live' });
