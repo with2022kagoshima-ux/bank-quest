@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-93'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-94'),
   ]);
 }
 
@@ -1533,7 +1533,31 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
     inp.click();
   };
   const ttBox = h('div', { class: 'lsub', style: 'margin-top:6px' });
-  const sendTt = async () => {
+  const ttUpload = async (init, f) => {
+    const ch = init.chunk, n = init.total;
+    for (let i = 0; i < n; i++) {
+      const st = i * ch, en = i === n - 1 ? f.size : st + ch;
+      await new Promise((res, rej) => {
+        const x = new XMLHttpRequest(); x.open('PUT', init.uploadUrl);
+        x.setRequestHeader('Content-Type', f.type || 'video/mp4');
+        x.setRequestHeader('Content-Range', 'bytes ' + st + '-' + (en - 1) + '/' + f.size);
+        x.upload.onprogress = e => { if (e.lengthComputable) ttBox.textContent = 'アップロード中… ' + Math.round((st + e.loaded * (en - st) / e.total) / f.size * 100) + '%'; };
+        x.onload = () => { if (x.status >= 200 && x.status < 300) res(); else rej(new Error('TikTokのエラー(' + x.status + ')')); };
+        x.onerror = () => rej(new Error('アップロードが途中で止まりました。電波のよい場所でもう一度お試しください'));
+        x.send(f.slice(st, en));
+      });
+    }
+  };
+  const ttWait = async (publishId, doneSet, tries) => {
+    let status = '';
+    for (let t = 0; t < tries; t++) { await new Promise(r => setTimeout(r, 2000)); const p2 = await api.ttpost({ action: 'poll', publishId }); status = p2.status; if (doneSet.includes(status)) return status; if (status === 'FAILED') throw new Error('TikTokで失敗しました(' + (p2.reason || '') + ')'); }
+    return status;
+  };
+  const ttSaved = async (init) => {
+    const hist = [...(pm.get('tiktok')?.history || []), { at: new Date().toISOString(), status: 'success', id: init.publishId, by: state.by || null }].slice(-30);
+    await api.saveLivePost(l.id, 'tiktok', { status: 'success', history: hist }, state.by);
+  };
+  const sendTtDraft = async () => {
     if (block) { toast(block, 'err'); return; }
     const inp = h('input', { type: 'file', accept: 'video/*', style: 'display:none' });
     document.body.append(inp);
@@ -1544,29 +1568,62 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
       try {
         ttBox.textContent = '準備中…';
         const init = await api.ttpost({ action: 'init', size: f.size });
-        const ch = init.chunk, n = init.total;
-        for (let i = 0; i < n; i++) {
-          const st = i * ch, en = i === n - 1 ? f.size : st + ch;
-          await new Promise((res, rej) => {
-            const x = new XMLHttpRequest(); x.open('PUT', init.uploadUrl);
-            x.setRequestHeader('Content-Type', f.type || 'video/mp4');
-            x.setRequestHeader('Content-Range', 'bytes ' + st + '-' + (en - 1) + '/' + f.size);
-            x.upload.onprogress = e => { if (e.lengthComputable) ttBox.textContent = 'アップロード中… ' + Math.round((st + e.loaded * (en - st) / e.total) / f.size * 100) + '%'; };
-            x.onload = () => { if (x.status >= 200 && x.status < 300) res(); else rej(new Error('TikTokのエラー(' + x.status + ')')); };
-            x.onerror = () => rej(new Error('アップロードが途中で止まりました。電波のよい場所でもう一度お試しください'));
-            x.send(f.slice(st, en));
-          });
-        }
+        await ttUpload(init, f);
         ttBox.textContent = 'TikTokで処理中…';
-        let status = '';
-        for (let t = 0; t < 10; t++) { await new Promise(r => setTimeout(r, 2000)); const p2 = await api.ttpost({ action: 'poll', publishId: init.publishId }); status = p2.status; if (status === 'SEND_TO_USER_INBOX' || status === 'PUBLISH_COMPLETE') break; if (status === 'FAILED') throw new Error('TikTokで失敗しました(' + (p2.reason || '') + ')'); }
+        await ttWait(init.publishId, ['SEND_TO_USER_INBOX', 'PUBLISH_COMPLETE'], 10);
         ttBox.textContent = 'TikTokに送れました。TikTokアプリの受信箱（通知）から続きを投稿してください。';
-        const hist = [...(pm.get('tiktok')?.history || []), { at: new Date().toISOString(), status: 'success', id: init.publishId, by: state.by || null }].slice(-30);
-        await api.saveLivePost(l.id, 'tiktok', { status: 'success', history: hist }, state.by);
+        await ttSaved(init);
         toast('TikTokに下書きとして送りました', 'ok');
       } catch (e) { ttBox.textContent = ''; toast(errMsg(e), 'err'); }
     };
     inp.click();
+  };
+  const sendTtDirect = async (c, bodyEl, tagsEl) => {
+    if (block) { toast(block, 'err'); return; }
+    let ci;
+    try { ci = await api.ttpost({ action: 'creator' }); } catch (e) { toast(errMsg(e), 'err'); return; }
+    const LBL = { PUBLIC_TO_EVERYONE: '全員に公開', MUTUAL_FOLLOW_FRIENDS: '相互フォローの友だち', FOLLOWER_OF_CREATOR: 'フォロワーのみ', SELF_ONLY: '自分のみ（非公開）' };
+    const file = h('input', { type: 'file', accept: 'video/*' });
+    const cap = h('textarea', { rows: 6, maxlength: 2200 }); cap.value = [bodyEl.value, tagsEl ? tagsEl.value : ''].filter(x => x && x.trim()).join('\n\n').slice(0, 2200);
+    const pv = h('select', {}, h('option', { value: '' }, '選んでください'), ...(ci.privacyOptions || []).map(o => h('option', { value: o }, LBL[o] || o)));
+    const cb = (txt, dis) => { const i = h('input', { type: 'checkbox' }); if (dis) i.disabled = true; return [i, h('label', { class: 'lsub', style: 'display:flex;gap:6px;align-items:center;margin:4px 0' }, i, txt + (dis ? '（アカウント設定でオフのため使えません）' : ''))]; };
+    const [cmI, cmL] = cb('コメントを許可する', ci.commentDisabled), [duI, duL] = cb('デュエットを許可する', ci.duetDisabled), [stI, stL] = cb('ステッチを許可する', ci.stitchDisabled);
+    const discI = h('input', { type: 'checkbox' });
+    const ownI = h('input', { type: 'checkbox' }), thirdI = h('input', { type: 'checkbox' });
+    const discBox = h('div', { style: 'display:none;margin-left:20px' }, h('label', { class: 'lsub', style: 'display:flex;gap:6px;align-items:center' }, ownI, '自分のブランド（自社の宣伝）'), h('label', { class: 'lsub', style: 'display:flex;gap:6px;align-items:center' }, thirdI, '第三者のブランド（有料の提携）'));
+    const note = h('div', { class: 'lsub' });
+    const upd = () => {
+      discBox.style.display = discI.checked ? '' : 'none';
+      const need = discI.checked && !ownI.checked && !thirdI.checked;
+      note.textContent = discI.checked ? (need ? '開示する種類を1つ以上選んでください。' : 'あなたの投稿は「' + (thirdI.checked ? '有料の提携' : '宣伝用コンテンツ') + '」として表示されます。') : '';
+      go.disabled = !file.files[0] || !pv.value || need;
+      if (thirdI.checked && pv.value === 'SELF_ONLY') { pv.value = ''; go.disabled = true; toast('有料の提携の投稿は「自分のみ」にできません', 'err'); }
+    };
+    const go = h('button', { class: 'btn', disabled: true }, 'TikTokに投稿する');
+    [file, pv, discI, ownI, thirdI].forEach(x => x.addEventListener('change', upd));
+    const m = modal([
+      h('h3', {}, 'TikTokに投稿'),
+      h('p', { class: 'muted' }, '投稿先アカウント: ' + (ci.nickname || '')),
+      field('動画', file), field('キャプション（ここで編集できます）', cap), field('公開範囲', pv),
+      h('div', { class: 'lsub' }, '操作の許可'), cmL, duL, stL,
+      h('label', { class: 'lsub', style: 'display:flex;gap:6px;align-items:center;margin-top:6px' }, discI, 'この動画は商用コンテンツ（宣伝・広告）です'), discBox, note,
+      h('p', { class: 'lsub' }, '投稿すると、', h('a', { href: 'https://www.tiktok.com/legal/page/global/music-usage-confirmation/en', target: '_blank', rel: 'noopener' }, 'TikTokの音楽利用確認'), 'に同意したものとみなされます。アップロード中はこの画面を閉じないでください。'),
+      h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: () => m.close() }, 'やめる'), go)]);
+    go.onclick = async () => {
+      const f = file.files[0]; if (!f) return;
+      const body = { action: 'direct', size: f.size, title: cap.value.slice(0, 2200), privacy: pv.value, disableComment: !cmI.checked, disableDuet: !duI.checked, disableStitch: !stI.checked, brandOrganic: discI.checked && ownI.checked, brandContent: discI.checked && thirdI.checked };
+      m.close();
+      try {
+        ttBox.textContent = '準備中…';
+        const init = await api.ttpost(body);
+        await ttUpload(init, f);
+        ttBox.textContent = 'TikTokで処理中…';
+        const st = await ttWait(init.publishId, ['PUBLISH_COMPLETE'], 30);
+        ttBox.textContent = st === 'PUBLISH_COMPLETE' ? 'TikTokに投稿できました。' : 'TikTokで処理中です。しばらくするとTikTokに反映されます。';
+        await ttSaved(init);
+        toast('TikTokに投稿しました', 'ok');
+      } catch (e) { ttBox.textContent = ''; toast(errMsg(e), 'err'); }
+    };
   };
   const gfBox = h('div', { class: 'lsub', style: 'margin-top:6px' });
   const loadGfSched = async () => {
@@ -1745,7 +1802,8 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
         k === 'youtube' && !conf ? h('button', { class: 'btn small', onclick: () => sendYt(c, body, tags) }, '🎬 動画を選んでアップロード') : null,
         k === 'youtube' ? h('button', { class: 'btn small ghost', onclick: async () => { try { const j = await api.ytpost({ action: 'connect' }); location.href = j.url; } catch (e) { toast(errMsg(e), 'err'); } } }, '🔗 YouTubeと連携する') : null,
         k === 'youtube' ? h('button', { class: 'btn small ghost', onclick: async () => { try { toast((await api.ytpost({ action: 'check' })).message, 'ok'); } catch (e) { toast(errMsg(e), 'err'); } } }, '接続テスト') : null,
-        k === 'tiktok' && !conf ? h('button', { class: 'btn small', onclick: () => sendTt() }, '🎵 動画を選んで下書きに送る') : null,
+        k === 'tiktok' && !conf ? h('button', { class: 'btn small', onclick: () => sendTtDirect(c, body, tags) }, '🎵 TikTokに投稿') : null,
+        k === 'tiktok' && !conf ? h('button', { class: 'btn small ghost', onclick: () => sendTtDraft() }, '📥 下書きで送る') : null,
         k === 'tiktok' ? h('button', { class: 'btn small ghost', onclick: async () => { try { const j = await api.ttpost({ action: 'connect' }); location.href = j.url; } catch (e) { toast(errMsg(e), 'err'); } } }, '🔗 TikTokと連携する') : null,
         k === 'tiktok' ? h('button', { class: 'btn small ghost', onclick: async () => { try { toast((await api.ttpost({ action: 'check' })).message, 'ok'); } catch (e) { toast(errMsg(e), 'err'); } } }, '接続テスト') : null,
         k === 'googleForm' && !conf ? h('button', { class: 'btn small', onclick: () => sendGf(c, p) }, '📝 フォームに追加') : null,
