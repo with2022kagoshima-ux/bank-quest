@@ -211,7 +211,7 @@ const real = {
   reverse: (id, by) => rest('rpc/app_reverse', { method: 'POST', body: { p_id: id, p_by: by } }),
   // 物販の売上(BASE・個別販売)を、注文・在庫・台帳へ一度に記録する
   merchSale: o => o.channel === 'base'
-    ? rest('rpc/app_base_sale', { method: 'POST', body: { p_date: o.date, p_lines: o.lines, p_received: o.received, p_memo: o.memo || null, p_customer: o.customer || null, p_by: o.by } })
+    ? rest('rpc/app_base_sale', { method: 'POST', body: { p_date: o.date, p_lines: o.lines, p_received: o.received, p_memo: o.memo || null, p_customer: o.customer || null, p_by: o.by, p_shipping: o.shipping || 0 } })
     : rest('rpc/app_merch_sale', { method: 'POST', body: { p_channel: o.channel, p_date: o.date, p_lines: o.lines, p_received: o.received, p_memo: o.memo || null, p_customer: o.customer || null, p_by: o.by } }),
   // ---- Airレジ ----
   async airMap() { const r = await rest('air_item_map?select=menu_norm,type1_norm,type2_norm,variant_id'); return r; },
@@ -736,11 +736,14 @@ const SG = [{ id: 's1', title: 'ウィズ', kind: 'original', artist: null, alia
       for (const l of o.lines) sales += l.qty * l.unit_price;
       if (!(o.received >= 0)) throw new ApiError('受け取った金額を入れてください');
       if (o.channel === 'direct' && o.received > sales) throw new ApiError('受け取った金額が定価の合計より大きくなっています');
-      if (o.channel === 'base' && o.received > sales) throw new ApiError(`入金額(${o.received}円)が売上(${sales}円)より大きくなっています。確認してください`);
+      if (o.channel === 'base' && o.received - (o.shipping || 0) > sales) throw new ApiError(`入金額(${o.received}円)が売上(${sales}円)より大きくなっています。確認してください`);
+      if (o.channel === 'base' && (o.shipping || 0) > o.received) throw new ApiError('送料が受け取る金額より大きくなっています');
       const oid = 'o' + (++n); const cat = nm => (CATS.find(c => c.name === nm) || {}).id;
       const label = o.lines.map(l => { const v = vs.find(x => x.id === l.variant_id); return `${v.product.name} ×${l.qty}`; }).join(' / ');
+      const rcv = o.channel === 'base' ? o.received - (o.shipping || 0) : o.received;
       if (o.channel === 'base' || o.received > 0) add({ occurred_on: o.date, kind: 'income', amount: o.channel === 'base' ? sales : o.received, category_id: cat(o.channel === 'base' ? 'BASE' : '物販(個別販売)'), memo: o.memo || label, merch_order_id: oid, source: o.channel });
-      if (o.channel === 'base' && sales > o.received) add({ occurred_on: o.date, kind: 'expense_fund', amount: sales - o.received, category_id: cat('手数料'), memo: 'BASE手数料', merch_order_id: oid, source: 'base' });
+      if (o.channel === 'base' && sales > rcv) add({ occurred_on: o.date, kind: 'expense_fund', amount: sales - rcv, category_id: cat('手数料'), memo: 'BASE手数料', merch_order_id: oid, source: 'base' });
+      if (o.channel === 'base' && o.shipping > 0) add({ occurred_on: o.date, kind: 'income', amount: o.shipping, category_id: (CATS.find(c => c.name === 'BASE') || {}).id, memo: '送料(お客さんが払った分)', merch_order_id: oid, source: 'base' });
       if (o.channel === 'base' && o.received > 0) add({ occurred_on: o.date, kind: 'base_hold', amount: o.received, memo: 'BASE残高へ(振込待ち)', merch_order_id: oid, source: 'base' });
       let sts = 0;
       for (const l of o.lines) { const x = PR.flatMap(y => y.vars.map(v => ({ v, p: y.p }))).find(q => q.v.id === l.variant_id); x.v.stock -= l.qty; MV.unshift({ variant_id: l.variant_id, qty: -l.qty, reason: o.channel === 'base' ? 'sale_base' : 'sale_direct', occurred_on: o.date, memo: o.memo, order_id: oid }); if (x.p.co_share) sts += l.qty * l.unit_price * x.p.co_share * (o.channel === 'direct' && sales > 0 ? o.received / sales : 1); }

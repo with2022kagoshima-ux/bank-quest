@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=99';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=100';
 import * as R from './rules.js?v=92';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=99';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=100';
 
 // replaceChildren は null を文字の「null」にしてしまうため、空の要素は取り除く
 const _rc = Element.prototype.replaceChildren;
@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-99'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-100'),
   ]);
 }
 
@@ -798,6 +798,7 @@ async function saleView(channel, liveId) {
   const lines = []; // {v, p, qty, price}
   let receivedTouched = false;
   const received = amountField();
+  const shipping = amountField();
   const memo = h('input', { type: 'text', placeholder: isBase ? '例: 注文番号・お客さんの名前' : isLive ? '例: 物販 手売り分' : '例: ジミーさん 手売り', autocomplete: 'off' });
   const date = h('input', { type: 'date', value: isLive ? String(live.live_date).slice(0, 10) : ymd() });
   const msg = h('p', { class: 'form-err', role: 'alert' });
@@ -807,7 +808,7 @@ async function saleView(channel, liveId) {
   const submit = h('button', { class: 'btn big in', type: 'button' }, '💰 記録する');
   const redraw = () => {
     const t = total();
-    if (!receivedTouched) received.set(t || '');
+    if (!receivedTouched) received.set(t ? t + (isBase ? shipping.get() : 0) : '');
     linesBox.replaceChildren(...(lines.length ? lines.map((l, i) => {
       const pr = intField(l.price, '0');
       pr.addEventListener('input', () => { l.price = numOrNull(pr) || 0; upSum(); });
@@ -826,15 +827,17 @@ async function saleView(channel, liveId) {
   };
   const upSum = () => {
     const t = total(); const r = received.get();
-    const fee = isBase ? t - r : 0;
+    const sh0 = isBase ? shipping.get() : 0;
+    const fee = isBase ? t + sh0 - r : 0;
     const disc = !isBase && t > 0 && received.get() >= 0 && received.raw() !== '' ? t - r : 0;
     sumBox.replaceChildren(h('div', { class: 'cap' }, isBase ? '売上 合計' : '定価の合計'), h('b', {}, yen(t)),
       disc > 0 ? h('div', { class: 'hint' }, r === 0 ? 'タダ(0円)で渡す → 売上は記録せず、在庫だけ減らします' : `値引き ${yen(disc)}（${Math.round(disc / t * 100)}%）`) : null,
-      isBase && t > 0 && r > 0 ? h('div', { class: fee < 0 ? 'form-err' : 'hint' }, fee < 0 ? '入金額が売上より大きくなっています' : `手数料 ${yen(fee)}（売上 − 入金）を自動で記録します`) : null);
+      isBase && t > 0 && r > 0 ? h('div', { class: fee < 0 ? 'form-err' : 'hint' }, fee < 0 ? '受け取る金額が、商品代＋送料より大きくなっています' : `手数料 ${yen(fee)}（商品代${sh0 ? '＋送料' : ''} − 受け取る金額）を自動で記録します`) : null);
     const sts = lines.filter(l => l.p.co_share).reduce((s, l) => s + l.qty * l.price * l.p.co_share, 0);
     note.textContent = sts > 0 ? `共同物販(STS)の取り分 ${yen(Math.round(sts))} を、STSへの未払いとして自動で記録します。` : '';
   };
   received.el.querySelector('input').addEventListener('input', () => { receivedTouched = true; upSum(); });
+  shipping.el.querySelector('input').addEventListener('input', () => { redraw(); });
   const addLine = (p, v) => {
     const ex = lines.find(l => l.v.id === v.id);
     if (ex) ex.qty += 1; else lines.push({ v, p, qty: 1, price: v.price });
@@ -860,13 +863,15 @@ async function saleView(channel, liveId) {
     const t = total(); const r = received.get();
     if (isBase ? !(r > 0) : received.raw() === '') { msg.textContent = isBase ? 'BASE残高に入る金額を入れてください' : '受け取った金額を入れてください(タダなら0)'; return; }
     if (!isBase && r > t) { msg.textContent = '受け取った額が定価の合計より大きくなっています。売価を直してください'; return; }
-    if (isBase && r > t) { msg.textContent = '入金額が売上より大きくなっています。確認してください'; return; }
+    const sh = isBase ? shipping.get() : 0;
+    if (isBase && sh > r) { msg.textContent = '送料が受け取る金額より大きくなっています'; return; }
+    if (isBase && r - sh > t) { msg.textContent = '受け取る金額が、商品代＋送料より大きくなっています。確認してください'; return; }
     if (!state.by) { await pickBy(true); if (!state.by) return; }
     submit.disabled = true;
     try {
       const ln = lines.map(l => ({ variant_id: l.v.id, qty: l.qty, unit_price: l.price }));
       if (isLive) await api.liveMerchSale({ live: liveId, date: date.value, lines: ln, received: r, memo: memo.value.trim(), by: state.by });
-      else await api.merchSale({ channel, date: date.value, lines: ln, received: r, memo: memo.value.trim(), by: state.by });
+      else await api.merchSale({ channel, date: date.value, lines: ln, received: r, shipping: isBase ? shipping.get() : 0, memo: memo.value.trim(), by: state.by });
       getFx(r > 0 ? `+${yen(r)}` : '0円', isBase ? 'BASE残高へ' : r > 0 ? 'MONEY GET!' : 'GIFT');
       location.hash = isLive ? '#/live?id=' + liveId : '#/home';
     } catch (e) { msg.textContent = errMsg(e); submit.disabled = false; }
@@ -876,7 +881,8 @@ async function saleView(channel, liveId) {
     isLive ? h('p', { class: 'hint' }, `${live.event_name}(${dshow(live.live_date)})の物販です。Airレジの売上CSVから取り込む分は、ここで入れると二重になります。Airレジを使わなかった分だけ入れてください。`) : null,
     field('売った商品', h('div', {}, linesBox)), sumBox, note,
     field('商品を追加', q), list,
-    field(isBase ? 'BASE残高に入る金額（売上−手数料）' : '受け取った金額', received.el, isBase ? '売上との差が手数料になります。クーポンやPAY IDなどで金額が違うときは、BASEの注文画面に出ている実際の額にしてください' : '値引きしたときは、受け取った額に直してください'),
+    isBase ? field('送料（お客さんが払った分）', shipping.el, '注文の「送料」の額。送料がなければ空のままで構いません') : null,
+    field(isBase ? 'BASE残高に入る金額（商品代＋送料−手数料）' : '受け取った金額', received.el, isBase ? '商品代と送料の合計との差が手数料になります。BASEの「売上」画面にある、この注文の売上金の額を入れてください（クーポンやPAY IDで金額が違っても、その額で合います）' : '値引きしたときは、受け取った額に直してください'),
     isBase ? null : h('div', { class: 'chips' },
       h('button', { type: 'button', class: 'chip', onclick: () => { receivedTouched = false; redraw(); } }, '定価どおり'),
       h('button', { type: 'button', class: 'chip', onclick: () => {
