@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=93';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=98';
 import * as R from './rules.js?v=92';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=93';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=98';
 
 // replaceChildren は null を文字の「null」にしてしまうため、空の要素は取り除く
 const _rc = Element.prototype.replaceChildren;
@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-97'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-98'),
   ]);
 }
 
@@ -275,7 +275,7 @@ async function homeView() {
         btn('in', '💰', 'お金が入った', '#/in'), btn('out', '💸', 'お金を使った', '#/out'),
         btn('loan', '👤', 'メンバーがWiθのお金を借りた', '#/loan?mode=loan'), btn('repay', '💵', 'メンバーが返済した', '#/loan?mode=repay'),
         btn('reim', '🔁', '立替を返す・相殺', '#/loan?mode=reimburse'), btn('hist', '📜', '履歴・取消', '#/history'),
-        btn('live', '🎸', 'ライブ', '#/live-list'), btn('merch', '👕', '商品・在庫', '#/merch'), btn('manage', '🛠️', '管理', '#/manage', '定期費用・テンプレ・バックアップ'), btn('analysis', '📊', '分析', '#/analysis', '月別・カテゴリ別・ライブ別・売れ筋')),
+        btn('live', '🎸', 'ライブ', '#/live-list'), btn('merch', '👕', '商品・在庫', '#/merch'), btn('manage', '🛠️', '管理', '#/manage', '定期費用・テンプレ・バックアップ'), btn('sns', '📱', 'SNS投稿', '#/sns', 'ショート動画をまとめて投稿'), btn('analysis', '📊', '分析', '#/analysis', '月別・カテゴリ別・ライブ別・売れ筋')),
       d.balances.some(b => b.owes_withi || b.withi_owes) ? h('section', { class: 'card' }, h('div', { class: 'cap' }, '👥 メンバーごと'),
         d.balances.filter(b => b.owes_withi || b.withi_owes).map(b => h('div', { class: 'brow' }, h('span', {}, b.name),
           h('span', {}, b.owes_withi ? h('i', { class: 'tag recv' }, '借入 ' + yen(b.owes_withi)) : null, b.withi_owes ? h('i', { class: 'tag pay' }, '未払い ' + yen(b.withi_owes)) : null)))) : null);
@@ -820,6 +820,202 @@ async function saleView(channel, liveId) {
 const rating = p => { const t = state.rating || { great: 20000, good: 5000, draw: 0 }; return p >= t.great ? ['🔥', '大成功'] : p >= t.good ? ['😄', 'いい感じ'] : p >= t.draw ? ['😐', 'トントン'] : ['💧', '赤字']; };
 const liveKind = k => (k === 'host' ? '主催' : '出演');
 const dshow = d => String(d).slice(0, 10).replaceAll('-', '/');
+
+// ---------- SNS投稿(ショート動画をまとめて) ----------
+const SNS_NAME = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram', x: 'X' };
+const SNS_ICO = { tiktok: '🎵', youtube: '▶️', instagram: '📷', x: '𝕏' };
+async function snsView() {
+  const my = ++renderId;
+  const body = h('div', {}, loading());
+  $app.replaceChildren(shell('📱 SNS投稿', body));
+  let lives = [], hist = [], histOk = true;
+  try { lives = await api.lives(); } catch (e) { /* ライブ一覧が無くても投稿はできる */ }
+  try { hist = await api.snsPosts(); } catch (e) { histOk = false; }
+  if (my !== renderId) return;
+
+  const file = h('input', { type: 'file', accept: 'video/*' });
+  const prev = h('video', { controls: true, muted: true, playsinline: true, style: 'display:none;width:100%;max-height:260px;border-radius:12px;margin-top:8px;background:#000' });
+  const fileNote = h('div', { class: 'lsub', style: 'margin-top:4px' });
+  const title = h('input', { type: 'text', maxlength: 100, placeholder: '空ならキャプションの1行目を使います' });
+  const cap = h('textarea', { rows: 6, maxlength: 2200, placeholder: '動画の説明文（全SNS共通）' });
+  const tags = h('input', { type: 'text', placeholder: '#Wiθ #鹿児島 #ライブ' });
+  const liveSel = h('select', {}, h('option', { value: '' }, 'ひも付けない'), ...lives.map(l => h('option', { value: l.id }, String(l.live_date || '').slice(0, 10).replaceAll('-', '/') + ' ' + (l.event_name || ''))));
+  const fullText = () => [cap.value.trim(), tags.value.trim()].filter(Boolean).join('\n\n');
+  const status = h('div', { class: 'lsub', style: 'margin-top:8px;white-space:pre-wrap' });
+
+  // --- 投稿先 ---
+  const mkChk = () => h('input', { type: 'checkbox', style: 'width:20px;height:20px;flex:none' });
+  const ttChk = mkChk(), ytChk = mkChk();
+  const ttOpts = h('div', { style: 'display:none;margin:8px 0 0 28px' });
+  const ytOpts = h('div', { style: 'display:none;margin:8px 0 0 28px' });
+  const ytPv = h('select', {}, h('option', { value: 'private' }, '非公開'), h('option', { value: 'unlisted' }, '限定公開（URLを知る人のみ）'), h('option', { value: 'public' }, '公開'));
+  ytPv.value = 'private';
+  const ytShorts = h('input', { type: 'checkbox', checked: true });
+  ytOpts.append(field('公開設定', ytPv), h('label', { class: 'lsub', style: 'display:flex;gap:6px;align-items:center' }, ytShorts, '説明文の最後に「#Shorts」を付ける（縦長・3分以内の動画がショートになります）'));
+
+  let ci = null, ttMsg = null;
+  const ttPv = h('select', {});
+  const mkOpt = (txt, dis) => { const i = h('input', { type: 'checkbox' }); if (dis) i.disabled = true; return [i, h('label', { class: 'lsub', style: 'display:flex;gap:6px;align-items:center;margin:4px 0' }, i, txt + (dis ? '（アカウント設定でオフのため使えません）' : ''))]; };
+  let cmI, duI, stI, cmL, duL, stL;
+  const discI = h('input', { type: 'checkbox' }), ownI = h('input', { type: 'checkbox' }), thirdI = h('input', { type: 'checkbox' });
+  const discBox = h('div', { style: 'display:none;margin-left:20px' }, h('label', { class: 'lsub', style: 'display:flex;gap:6px;align-items:center' }, ownI, '自分のブランド（自社の宣伝）'), h('label', { class: 'lsub', style: 'display:flex;gap:6px;align-items:center' }, thirdI, '第三者のブランド（有料の提携）'));
+  const ttNote = h('div', { class: 'lsub' });
+  const go = h('button', { class: 'btn big', disabled: true, style: 'width:100%;margin-top:14px' }, '選んだSNSに投稿する');
+  const goNote = h('div', { class: 'lsub', style: 'margin-top:6px;color:#e6a' });
+  const LBL = { PUBLIC_TO_EVERYONE: '全員に公開', MUTUAL_FOLLOW_FRIENDS: '相互フォローの友だち', FOLLOWER_OF_CREATOR: 'フォロワーのみ', SELF_ONLY: '自分のみ（非公開）' };
+
+  const upd = () => {
+    const f = file.files[0];
+    ttOpts.style.display = ttChk.checked ? '' : 'none';
+    ytOpts.style.display = ytChk.checked ? '' : 'none';
+    discBox.style.display = discI.checked ? '' : 'none';
+    const probs = [];
+    if (!f) probs.push('動画を選んでください');
+    if (!ttChk.checked && !ytChk.checked) probs.push('投稿するSNSを選んでください');
+    if (ttChk.checked) {
+      if (!ci) probs.push('TikTokの連携を確認してください');
+      else {
+        if (f && f.size > 64 * 1048576) probs.push('TikTokへは64MBまでの動画しか送れません（いま ' + (f.size / 1048576).toFixed(0) + 'MB）');
+        if (!ttPv.value) probs.push('TikTokの公開範囲を選んでください');
+        if (discI.checked && !ownI.checked && !thirdI.checked) probs.push('TikTokの商用コンテンツの種類を選んでください');
+        if (thirdI.checked && ttPv.value === 'SELF_ONLY') probs.push('有料の提携の投稿は「自分のみ」にできません');
+      }
+      ttNote.textContent = discI.checked ? 'あなたの投稿は「' + (thirdI.checked ? '有料の提携' : '宣伝用コンテンツ') + '」として表示されます。' : '';
+    }
+    if (ytChk.checked && !(title.value.trim() || cap.value.trim())) probs.push('YouTubeのタイトルか説明文を入れてください');
+    go.disabled = probs.length > 0;
+    goNote.textContent = probs.join(' / ');
+  };
+
+  const renderTt = () => {
+    cmL = duL = stL = null;
+    [cmI, cmL] = mkOpt('コメントを許可する', ci.commentDisabled); [duI, duL] = mkOpt('デュエットを許可する', ci.duetDisabled); [stI, stL] = mkOpt('ステッチを許可する', ci.stitchDisabled);
+    ttPv.replaceChildren(h('option', { value: '' }, '選んでください'), ...(ci.privacyOptions || []).map(o => h('option', { value: o }, LBL[o] || o)));
+    ttOpts.replaceChildren(
+      h('p', { class: 'muted' }, '投稿先アカウント: ' + (ci.nickname || '')), field('公開範囲', ttPv),
+      h('div', { class: 'lsub' }, '操作の許可'), cmL, duL, stL,
+      h('label', { class: 'lsub', style: 'display:flex;gap:6px;align-items:center;margin-top:6px' }, discI, 'この動画は商用コンテンツ（宣伝・広告）です'), discBox, ttNote,
+      h('p', { class: 'lsub' }, '投稿すると、', h('a', { href: 'https://www.tiktok.com/legal/page/global/music-usage-confirmation/en', target: '_blank', rel: 'noopener' }, 'TikTokの音楽利用確認'), 'に同意したものとみなされます。'));
+  };
+  const loadTt = async () => {
+    ttOpts.replaceChildren(h('div', { class: 'lsub' }, 'TikTokの情報を確認中…'));
+    try { ci = await api.ttpost({ action: 'creator' }); renderTt(); }
+    catch (e) {
+      ci = null;
+      ttOpts.replaceChildren(h('div', { class: 'lsub', style: 'color:#e66' }, errMsg(e)),
+        h('button', { class: 'btn small ghost', onclick: async () => { try { const j = await api.ttpost({ action: 'connect' }); location.href = j.url; } catch (e2) { toast(errMsg(e2), 'err'); } } }, '🔗 TikTokと連携する'));
+    }
+    upd();
+  };
+  ttChk.addEventListener('change', () => { if (ttChk.checked && !ci) loadTt(); upd(); });
+  [ytChk, ytPv, ttPv, discI, ownI, thirdI, title, cap].forEach(x => { x.addEventListener('change', upd); x.addEventListener('input', upd); });
+  file.addEventListener('change', () => {
+    const f = file.files[0];
+    if (prev.dataset.u) URL.revokeObjectURL(prev.dataset.u);
+    if (f) { const u = URL.createObjectURL(f); prev.dataset.u = u; prev.src = u; prev.style.display = ''; fileNote.textContent = f.name + '（' + (f.size / 1048576).toFixed(1) + 'MB）' + (f.size > 64 * 1048576 ? ' ※TikTokには64MB以下の動画しか送れません' : ''); }
+    else { prev.style.display = 'none'; fileNote.textContent = ''; }
+    upd();
+  });
+
+  // --- 実行 ---
+  const lines = new Map();
+  const say = (k, t) => { lines.set(k, t); status.textContent = [...lines].map(([a, b]) => SNS_NAME[a] + ': ' + b).join('\n'); };
+  const record = async (dest, extra) => {
+    try { await api.snsPostAdd({ dest, title: title.value.trim() || cap.value.trim().split('\n')[0] || '', caption: fullText().slice(0, 1000), live_id: liveSel.value || null, status: 'success', created_by: state.by || null, ...extra }); }
+    catch (e) { toast('投稿はできましたが、履歴に残せませんでした: ' + errMsg(e), 'err'); }
+  };
+  const putChunks = async (init, f, label) => {
+    const ch = init.chunk, n = init.total, codes = [];
+    for (let i = 0; i < n; i++) {
+      const st = i * ch, en = i === n - 1 ? f.size : st + ch;
+      codes.push(await new Promise((res, rej) => {
+        const x = new XMLHttpRequest(); x.open('PUT', init.uploadUrl);
+        x.setRequestHeader('Content-Type', f.type || 'video/mp4');
+        x.setRequestHeader('Content-Range', 'bytes ' + st + '-' + (en - 1) + '/' + f.size);
+        x.upload.onprogress = e => { if (e.lengthComputable) say(label, 'アップロード中… ' + Math.round((st + e.loaded * (en - st) / e.total) / f.size * 100) + '%'); };
+        x.onload = () => { if (x.status >= 200 && x.status < 300) res(x.status); else rej(new Error('TikTokのエラー(' + x.status + ' ' + String(x.responseText || '').slice(0, 120) + ')')); };
+        x.onerror = () => rej(new Error('アップロードが途中で止まりました。電波のよい場所でもう一度お試しください'));
+        x.send(f.slice(st, en));
+      }));
+    }
+    return codes;
+  };
+  const postTt = async f => {
+    say('tiktok', '準備中…');
+    const init = await api.ttpost({ action: 'direct', size: f.size, title: fullText().slice(0, 2200), privacy: ttPv.value, disableComment: !cmI.checked, disableDuet: !duI.checked, disableStitch: !stI.checked, brandOrganic: discI.checked && ownI.checked, brandContent: discI.checked && thirdI.checked });
+    await putChunks(init, f, 'tiktok');
+    say('tiktok', 'TikTokで処理中…');
+    let st = '';
+    for (let t = 0; t < 30; t++) { await new Promise(r => setTimeout(r, 2000)); const p = await api.ttpost({ action: 'poll', publishId: init.publishId }); st = p.status; if (st === 'PUBLISH_COMPLETE') break; if (st === 'FAILED') throw new Error('TikTokで失敗しました(' + (p.reason || '') + ')'); }
+    say('tiktok', st === 'PUBLISH_COMPLETE' ? '投稿できました（' + (LBL[ttPv.value] || '') + '）' : 'TikTokで処理中です（状態: ' + (st || '不明') + '）。数分たっても動画が再生できない場合は、教えてください。');
+    await record('tiktok', { privacy: ttPv.value, ext_id: init.publishId });
+  };
+  const postYt = async f => {
+    const t = (title.value.trim() || cap.value.trim().split('\n')[0]).slice(0, 100);
+    const desc = [fullText(), ytShorts.checked ? '#Shorts' : ''].filter(Boolean).join('\n\n');
+    say('youtube', '準備中…');
+    const init = await api.ytpost({ action: 'init', title: t, description: desc, size: f.size, mime: f.type || 'video/mp4', origin: location.origin, privacy: ytPv.value });
+    const j = await new Promise((res, rej) => {
+      const x = new XMLHttpRequest(); x.open('PUT', init.uploadUrl);
+      x.setRequestHeader('Content-Type', f.type || 'video/mp4');
+      x.upload.onprogress = e => { if (e.lengthComputable) say('youtube', 'アップロード中… ' + Math.round(e.loaded / e.total * 100) + '%'); };
+      x.onload = () => { try { const r = JSON.parse(x.responseText || '{}'); if (x.status >= 200 && x.status < 300 && r.id) res(r); else rej(new Error('YouTubeのエラー: ' + ((r.error && r.error.message) || x.status))); } catch { rej(new Error('アップロードの結果を読み取れませんでした')); } };
+      x.onerror = () => rej(new Error('アップロードが途中で止まりました。電波のよい場所でもう一度お試しください'));
+      x.send(f);
+    });
+    say('youtube', 'アップロードできました（' + ({ private: '非公開', unlisted: '限定公開', public: '公開' })[ytPv.value] + '）');
+    await record('youtube', { privacy: ytPv.value, ext_id: j.id, url: 'https://youtu.be/' + j.id });
+  };
+  go.onclick = async () => {
+    const f = file.files[0]; if (!f || go.disabled) return;
+    const dests = [ttChk.checked && 'TikTok（' + (LBL[ttPv.value] || '') + '）', ytChk.checked && 'YouTube（' + ({ private: '非公開', unlisted: '限定公開', public: '公開' })[ytPv.value] + '）'].filter(Boolean);
+    const pub = (ttChk.checked && ttPv.value === 'PUBLIC_TO_EVERYONE') || (ytChk.checked && ytPv.value === 'public');
+    if (!(await confirmBox('この内容で投稿しますか？', '動画: ' + f.name + '（' + (f.size / 1048576).toFixed(1) + 'MB）\n投稿先: ' + dests.join(' / ') + '\n\n' + fullText().slice(0, 300) + (pub ? '\n\n※「公開」の投稿は、すぐ誰でも見られる状態になります。' : '') + '\n\nアップロード中はこの画面を閉じないでください。', '投稿する'))) return;
+    go.disabled = true; lines.clear(); status.textContent = '';
+    let ok = 0;
+    if (ttChk.checked) { try { await postTt(f); ok++; } catch (e) { say('tiktok', '失敗: ' + errMsg(e)); } }
+    if (ytChk.checked) { try { await postYt(f); ok++; } catch (e) { say('youtube', '失敗: ' + errMsg(e)); } }
+    if (ok) toast(ok + '件、投稿しました', 'ok');
+    await reloadHist();
+    upd();
+  };
+
+  // --- Instagram / X(文章コピー+記録) ---
+  const copyText = async () => { try { await navigator.clipboard.writeText(fullText()); toast('文章をコピーしました', 'ok'); } catch (e) { toast('コピーできませんでした', 'err'); } };
+  const manualLog = dest => {
+    const url = h('input', { type: 'url', placeholder: '投稿のURL（わかれば）' });
+    const m = modal([h('h3', {}, SNS_NAME[dest] + 'の投稿を記録'), h('p', { class: 'muted' }, '自分で投稿したら、ここに記録しておくと一覧にまとまります。'), field('URL（任意）', url),
+      h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: () => m.close() }, 'やめる'), h('button', { class: 'btn', onclick: async () => { m.close(); await record(dest, { url: url.value.trim() || null, privacy: '手動' }); toast('記録しました', 'ok'); await reloadHist(); } }, '記録する'))]);
+  };
+  const manualCard = (dest, note) => h('div', { class: 'card', style: 'margin-top:10px' },
+    h('div', { class: 'cap' }, SNS_ICO[dest] + ' ' + SNS_NAME[dest]), h('p', { class: 'lsub' }, note),
+    h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, h('button', { class: 'btn small', onclick: copyText }, '📋 文章をコピー'), h('button', { class: 'btn small ghost', onclick: () => manualLog(dest) }, '📝 投稿したら記録')));
+
+  // --- 履歴 ---
+  const histBox = h('div', {});
+  const drawHist = () => {
+    histBox.replaceChildren(...(!histOk ? [h('p', { class: 'empty' }, '履歴を読み込めませんでした（履歴用の表がまだ作られていない可能性があります）。')] : !hist.length ? [h('p', { class: 'empty' }, 'まだ投稿の記録がありません。')] : hist.map(r => h('div', { class: 'brow', style: 'align-items:flex-start;gap:8px;padding:8px 0;border-top:1px solid rgba(255,255,255,.08)' },
+      h('div', { style: 'min-width:0;flex:1' },
+        h('div', {}, h('b', {}, (SNS_ICO[r.dest] || '') + ' ' + (SNS_NAME[r.dest] || r.dest)), h('span', { class: 'lsub' }, '  ' + new Date(r.created_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + (r.privacy ? '・' + (({ private: '非公開', unlisted: '限定公開', public: '公開', PUBLIC_TO_EVERYONE: '全員に公開', SELF_ONLY: '自分のみ', MUTUAL_FOLLOW_FRIENDS: '友だち', FOLLOWER_OF_CREATOR: 'フォロワー' })[r.privacy] || r.privacy) : ''))),
+        h('div', { class: 'lsub', style: 'overflow-wrap:anywhere' }, r.title || ''),
+        r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener', class: 'lsub' }, '開く') : null),
+      h('button', { class: 'btn small ghost', onclick: async () => { if (!(await confirmBox('この記録を削除しますか？', 'この一覧の記録だけが消えます。SNSに投稿した動画は消えません。', '削除する'))) return; try { await api.snsPostDel(r.id); await reloadHist(); } catch (e) { toast(errMsg(e), 'err'); } } }, '記録を削除')))));
+  };
+  const reloadHist = async () => { try { hist = await api.snsPosts(); histOk = true; } catch (e) { histOk = false; } drawHist(); };
+  drawHist();
+
+  const row = (chk, label, opts) => h('div', { style: 'margin-top:10px' }, h('label', { style: 'display:flex;gap:8px;align-items:center;font-weight:700' }, chk, label), opts);
+  body.replaceChildren(
+    h('section', { class: 'card' }, h('div', { class: 'cap' }, '🎬 動画と文章'),
+      field('動画', file), prev, fileNote,
+      field('タイトル（YouTube用）', title), field('キャプション', cap), field('ハッシュタグ', tags), field('ライブにひも付ける（任意）', liveSel)),
+    h('section', { class: 'card' }, h('div', { class: 'cap' }, '🚀 自動で投稿するSNS'),
+      row(ttChk, '🎵 TikTok', ttOpts), row(ytChk, '▶️ YouTube（ショート）', ytOpts), go, goNote, status),
+    manualCard('instagram', 'リール動画の自動投稿は、Instagram側の審査が済むまで使えません。いまは文章をコピーして、Instagramアプリから投稿してください。'),
+    manualCard('x', '動画つきの自動投稿は準備中です。いまは文章をコピーして、Xから投稿してください。'),
+    h('section', { class: 'card', style: 'margin-top:10px' }, h('div', { class: 'cap' }, '🗂 投稿の履歴'), histBox));
+  upd();
+}
 
 async function liveListView() {
   const my = ++renderId;
@@ -2805,6 +3001,7 @@ async function route() {
   if (path === '/backup') return backupView();
   if (path === '/air') return airView();
   if (path === '/base') return baseView(q);
+  if (path === '/sns') return snsView();
   if (path === '/live-list') return liveListView();
   if (path === '/live-form') return liveFormView(q.get('id') || '');
   if (path === '/songs') return songsView();
