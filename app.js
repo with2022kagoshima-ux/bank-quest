@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=89';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=93';
 import * as R from './rules.js?v=92';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=89';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=93';
 
 // replaceChildren は null を文字の「null」にしてしまうため、空の要素は取り除く
 const _rc = Element.prototype.replaceChildren;
@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-92'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-93'),
   ]);
 }
 
@@ -1532,6 +1532,42 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
     };
     inp.click();
   };
+  const ttBox = h('div', { class: 'lsub', style: 'margin-top:6px' });
+  const sendTt = async () => {
+    if (block) { toast(block, 'err'); return; }
+    const inp = h('input', { type: 'file', accept: 'video/*', style: 'display:none' });
+    document.body.append(inp);
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0]; inp.remove();
+      if (!f) return;
+      if (!(await confirmBox('TikTokに動画を送りますか？', 'ファイル: ' + f.name + '（' + (f.size / 1048576).toFixed(1) + 'MB）\n\nTikTokアプリの受信箱に「下書き」として届きます。まだ公開はされません。文章（キャプション）とハッシュタグは、TikTokアプリで貼り付けてください。\nアップロード中はこの画面を閉じないでください。', '送る'))) return;
+      try {
+        ttBox.textContent = '準備中…';
+        const init = await api.ttpost({ action: 'init', size: f.size });
+        const ch = init.chunk, n = init.total;
+        for (let i = 0; i < n; i++) {
+          const st = i * ch, en = i === n - 1 ? f.size : st + ch;
+          await new Promise((res, rej) => {
+            const x = new XMLHttpRequest(); x.open('PUT', init.uploadUrl);
+            x.setRequestHeader('Content-Type', f.type || 'video/mp4');
+            x.setRequestHeader('Content-Range', 'bytes ' + st + '-' + (en - 1) + '/' + f.size);
+            x.upload.onprogress = e => { if (e.lengthComputable) ttBox.textContent = 'アップロード中… ' + Math.round((st + e.loaded * (en - st) / e.total) / f.size * 100) + '%'; };
+            x.onload = () => { if (x.status >= 200 && x.status < 300) res(); else rej(new Error('TikTokのエラー(' + x.status + ')')); };
+            x.onerror = () => rej(new Error('アップロードが途中で止まりました。電波のよい場所でもう一度お試しください'));
+            x.send(f.slice(st, en));
+          });
+        }
+        ttBox.textContent = 'TikTokで処理中…';
+        let status = '';
+        for (let t = 0; t < 10; t++) { await new Promise(r => setTimeout(r, 2000)); const p2 = await api.ttpost({ action: 'poll', publishId: init.publishId }); status = p2.status; if (status === 'SEND_TO_USER_INBOX' || status === 'PUBLISH_COMPLETE') break; if (status === 'FAILED') throw new Error('TikTokで失敗しました(' + (p2.reason || '') + ')'); }
+        ttBox.textContent = 'TikTokに送れました。TikTokアプリの受信箱（通知）から続きを投稿してください。';
+        const hist = [...(pm.get('tiktok')?.history || []), { at: new Date().toISOString(), status: 'success', id: init.publishId, by: state.by || null }].slice(-30);
+        await api.saveLivePost(l.id, 'tiktok', { status: 'success', history: hist }, state.by);
+        toast('TikTokに下書きとして送りました', 'ok');
+      } catch (e) { ttBox.textContent = ''; toast(errMsg(e), 'err'); }
+    };
+    inp.click();
+  };
   const gfBox = h('div', { class: 'lsub', style: 'margin-top:6px' });
   const loadGfSched = async () => {
     try {
@@ -1709,6 +1745,9 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
         k === 'youtube' && !conf ? h('button', { class: 'btn small', onclick: () => sendYt(c, body, tags) }, '🎬 動画を選んでアップロード') : null,
         k === 'youtube' ? h('button', { class: 'btn small ghost', onclick: async () => { try { const j = await api.ytpost({ action: 'connect' }); location.href = j.url; } catch (e) { toast(errMsg(e), 'err'); } } }, '🔗 YouTubeと連携する') : null,
         k === 'youtube' ? h('button', { class: 'btn small ghost', onclick: async () => { try { toast((await api.ytpost({ action: 'check' })).message, 'ok'); } catch (e) { toast(errMsg(e), 'err'); } } }, '接続テスト') : null,
+        k === 'tiktok' && !conf ? h('button', { class: 'btn small', onclick: () => sendTt() }, '🎵 動画を選んで下書きに送る') : null,
+        k === 'tiktok' ? h('button', { class: 'btn small ghost', onclick: async () => { try { const j = await api.ttpost({ action: 'connect' }); location.href = j.url; } catch (e) { toast(errMsg(e), 'err'); } } }, '🔗 TikTokと連携する') : null,
+        k === 'tiktok' ? h('button', { class: 'btn small ghost', onclick: async () => { try { toast((await api.ttpost({ action: 'check' })).message, 'ok'); } catch (e) { toast(errMsg(e), 'err'); } } }, '接続テスト') : null,
         k === 'googleForm' && !conf ? h('button', { class: 'btn small', onclick: () => sendGf(c, p) }, '📝 フォームに追加') : null,
         k === 'googleForm' && !conf ? h('button', { class: 'btn small ghost', onclick: () => schedGf(c, p) }, '🕒 予約して追加') : null,
         k === 'googleForm' ? h('button', { class: 'btn small ghost', onclick: async () => { try { const j = await api.gforms({ action: 'connect' }); location.href = j.url; } catch (e) { toast(errMsg(e), 'err'); } } }, '🔗 Googleと連携する') : null,
@@ -1725,6 +1764,7 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
       k === 'instagram' ? schedBox : null,
       k === 'googleForm' ? gfBox : null,
       k === 'youtube' ? ytBox : null,
+      k === 'tiktok' ? ttBox : null,
       (() => { const last = [...(p?.history || [])].reverse().find(x => x.url); return last && (k === 'wordpress' || k === 'googleForm' || k === 'x' || k === 'instagram' || k === 'youtube') ? h('div', { class: 'lsub' }, '最後に送った先: ', h('a', { href: last.url, target: '_blank', rel: 'noopener' }, '開く')) : null; })(),
       h('div', { style: 'margin-top:8px' }, sel));
     det.addEventListener('toggle', () => { if (det.open) ANN_OPEN.add(dk); else ANN_OPEN.delete(dk); });
@@ -2687,6 +2727,10 @@ async function route() {
     if (gg) { history.replaceState(null, '', location.pathname + location.hash);
       const GM = { ok: ['Googleと連携できました', 'ok'], denied: ['Googleでの許可がキャンセルされました', 'err'], expired: ['連携の有効時間が切れました。もう一度「Googleと連携する」を押してください', 'err'], norefresh: ['Googleから連携用の情報を受け取れませんでした。もう一度お試しください', 'err'] };
       const m2 = GM[gg] || ['Googleとの連携でエラーが発生しました', 'err']; toast(m2[0], m2[1]); } }
+  { const sp = new URLSearchParams(location.search); const tk = sp.get('tiktok');
+    if (tk) { history.replaceState(null, '', location.pathname + location.hash);
+      const TM = { ok: ['TikTokと連携できました', 'ok'], denied: ['TikTokでの許可がキャンセルされました', 'err'], expired: ['連携の有効時間が切れました。もう一度「TikTokと連携する」を押してください', 'err'], norefresh: ['TikTokから連携用の情報を受け取れませんでした。もう一度お試しください', 'err'] };
+      const m5 = TM[tk] || ['TikTokとの連携でエラーが発生しました', 'err']; toast(m5[0], m5[1]); } }
   if (path === '/sale') return saleView(q.get('ch') === 'direct' ? 'direct' : 'base');
   if (path === '/in') return moneyView(true, q.get('plain') === '1');
   if (path === '/out') return moneyView(false);
