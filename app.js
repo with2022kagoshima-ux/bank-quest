@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=100';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=101';
 import * as R from './rules.js?v=92';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=100';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=101';
 
 // replaceChildren は null を文字の「null」にしてしまうため、空の要素は取り除く
 const _rc = Element.prototype.replaceChildren;
@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-100'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-101'),
   ]);
 }
 
@@ -798,7 +798,8 @@ async function saleView(channel, liveId) {
   const lines = []; // {v, p, qty, price}
   let receivedTouched = false;
   const received = amountField();
-  const shipping = amountField();
+  const shipping = amountField(isBase ? 600 : undefined);
+  const shipCost = amountField(); let shipPayer = '';
   const memo = h('input', { type: 'text', placeholder: isBase ? '例: 注文番号・お客さんの名前' : isLive ? '例: 物販 手売り分' : '例: ジミーさん 手売り', autocomplete: 'off' });
   const date = h('input', { type: 'date', value: isLive ? String(live.live_date).slice(0, 10) : ymd() });
   const msg = h('p', { class: 'form-err', role: 'alert' });
@@ -872,6 +873,13 @@ async function saleView(channel, liveId) {
       const ln = lines.map(l => ({ variant_id: l.v.id, qty: l.qty, unit_price: l.price }));
       if (isLive) await api.liveMerchSale({ live: liveId, date: date.value, lines: ln, received: r, memo: memo.value.trim(), by: state.by });
       else await api.merchSale({ channel, date: date.value, lines: ln, received: r, shipping: isBase ? shipping.get() : 0, memo: memo.value.trim(), by: state.by });
+      const sc = isBase ? shipCost.get() : 0;
+      if (sc > 0) {
+        try {
+          const sCat = (state.cats.find(c => c.group_name === 'general' && c.flow === 'expense' && c.name === '発送・送料') || {}).id;
+          await api.addEntry({ date: date.value, kind: shipPayer ? 'expense_advanced' : 'expense_fund', amount: sc, category_id: sCat, memo: 'BASE送料' + (memo.value.trim() ? ' ' + memo.value.trim() : ''), payer_id: shipPayer || null, posting: 'posted', by: state.by });
+        } catch (e2) { toast('売上は記録できましたが、送料の出費は記録できませんでした。「お金を使った」から入れてください', 'err'); }
+      }
       getFx(r > 0 ? `+${yen(r)}` : '0円', isBase ? 'BASE残高へ' : r > 0 ? 'MONEY GET!' : 'GIFT');
       location.hash = isLive ? '#/live?id=' + liveId : '#/home';
     } catch (e) { msg.textContent = errMsg(e); submit.disabled = false; }
@@ -883,6 +891,7 @@ async function saleView(channel, liveId) {
     field('商品を追加', q), list,
     isBase ? field('送料（お客さんが払った分）', shipping.el, '注文の「送料」の額。送料がなければ空のままで構いません') : null,
     field(isBase ? 'BASE残高に入る金額（商品代＋送料−手数料）' : '受け取った金額', received.el, isBase ? '商品代と送料の合計との差が手数料になります。BASEの「売上」画面にある、この注文の売上金の額を入れてください（クーポンやPAY IDで金額が違っても、その額で合います）' : '値引きしたときは、受け取った額に直してください'),
+    isBase ? field('実際にかかった送料（任意）', h('div', {}, shipCost.el, h('div', { class: 'lsub', style: 'margin:6px 0 2px' }, '誰が払う？'), chips([{ id: '', label: 'Wiθ資金' }, ...state.people.filter(p => p.can_pay).map(p => ({ id: p.id, label: p.name }))], '', id => { shipPayer = id; })), '入れると、売上と一緒に「発送・送料」の出費も記録します（例: 300）。あとで入れるなら空のままで構いません') : null,
     isBase ? null : h('div', { class: 'chips' },
       h('button', { type: 'button', class: 'chip', onclick: () => { receivedTouched = false; redraw(); } }, '定価どおり'),
       h('button', { type: 'button', class: 'chip', onclick: () => {
