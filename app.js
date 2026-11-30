@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-96'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-97'),
   ]);
 }
 
@@ -1958,6 +1958,8 @@ async function liveView(id) {
     const editBtn = (label, fields) => conf ? null : h('button', { class: 'btn small ghost', style: 'margin-top:10px', onclick: () => liveInfoModal(l, info, label, fields, reload) }, '✏️ 編集');
     const editAlways = (label, fields) => h('button', { class: 'btn small ghost', style: 'margin-top:10px', onclick: () => liveInfoModal(l, info, label, fields, reload) }, '✏️ 編集');
     const timeText = [info.open_time && 'OPEN ' + info.open_time, info.start_time && 'START ' + info.start_time, info.end_time && 'END ' + info.end_time].filter(Boolean).join(' / ');
+    const vidTitle = [String(l.live_date || '').slice(2, 10).replaceAll('-', ''), l.prefecture, l.venue_name, info.official_title || l.event_name].filter(Boolean).join(' ');
+    const copyTitle = async () => { try { await navigator.clipboard.writeText(vidTitle); toast('タイトルをコピーしました', 'ok'); } catch { toast('コピーできませんでした', 'err'); } };
     const announce = () => ['【LIVE INFO】', '', info.official_title || l.event_name, `📅 ${String(l.live_date).slice(0, 10).replaceAll('-', '/')}`, `📍 ${[l.venue_name, l.prefecture].filter(Boolean).join(' ')}`, timeText && `🕐 ${timeText}`, info.ticket_price && `🎫 ${info.ticket_price}`, info.performers && '\n出演:\n' + info.performers, info.reserve_url && `\n▼取り置き・予約\n${info.reserve_url}`].filter(x => x !== '' ? x : true).filter(x => x !== null && x !== undefined && x !== false).join('\n');
     const panes = {
       info: () => [
@@ -1992,7 +1994,7 @@ async function liveView(id) {
       refl: () => [
         sec('🔁 反省・振り返り', info.reflection ? lines(info.reflection) : h('p', { class: 'empty' }, 'まだ書かれていません。良かったこと・直したいこと・次への課題などを書いてください。'),
           editAlways('反省・振り返り', ['reflection'])),
-        sec('🎥 全尺映像', info.video_url ? h('a', { class: 'btn big', style: 'display:block;text-align:center;text-decoration:none', href: info.video_url, target: '_blank', rel: 'noopener' }, '▶ 映像を開く') : h('p', { class: 'empty' }, 'リンクはまだありません。iCloudドライブやGoogleドライブなどの共有リンクを「編集」で貼ってください。'),
+        sec('🎥 全尺映像', h('div', { class: 'lsub', style: 'margin:2px 0 8px;font-weight:700' }, vidTitle), h('button', { class: 'btn small ghost', style: 'margin:0 0 10px', onclick: copyTitle }, '📋 タイトルをコピー'), info.video_url ? h('a', { class: 'btn big', style: 'display:block;text-align:center;text-decoration:none', href: info.video_url, target: '_blank', rel: 'noopener' }, '▶ 映像を開く') : h('p', { class: 'empty' }, 'リンクはまだありません。iCloudドライブやGoogleドライブなどの共有リンクを「編集」で貼ってください。'),
           editAlways('全尺映像', ['video_url']))],
       money: () => moneyEls,
     };
