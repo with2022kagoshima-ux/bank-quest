@@ -483,7 +483,7 @@ const real = {
   },
   async snsTmpUpload(file) {
     const s = await freshSession();
-    const ext = /quicktime/.test(file.type) ? 'mov' : 'mp4';
+    const ext = /quicktime/.test(file.type) ? 'mov' : /jpeg|jpg/.test(file.type) ? 'jpg' : /png/.test(file.type) ? 'png' : 'mp4';
     const path = `ig/${crypto.randomUUID()}.${ext}`;
     let r;
     try { r = await fetch(`${C.url}/storage/v1/object/sns-tmp/${path}`, { method: 'POST', headers: { apikey: C.key, Authorization: `Bearer ${s.access}`, 'Content-Type': file.type || 'video/mp4', 'x-upsert': 'false' }, body: file }); }
@@ -497,6 +497,16 @@ const real = {
   async snsTmpDel(path) {
     const s = await freshSession();
     await fetch(`${C.url}/storage/v1/object/sns-tmp/${path}`, { method: 'DELETE', headers: { apikey: C.key, Authorization: `Bearer ${s.access}` } });
+  },
+  snsSchedList: async () => (await rest('sns_scheduled?select=*&status=in.(pending,processing,running,failed)&order=run_at.asc&limit=50')) || [],
+  async snsSchedAdd(row) { await rest('sns_scheduled', { method: 'POST', prefer: 'return=minimal', body: row }); },
+  async snsSchedDel(row) {
+    await rest('sns_scheduled?id=eq.' + encodeURIComponent(row.id), { method: 'DELETE', prefer: 'return=minimal' });
+    for (const [col, p] of [['video_path', row.video_path], ['thumb_path', row.thumb_path]]) {
+      if (!p) continue;
+      const o = (await rest('sns_scheduled?select=id&' + col + '=eq.' + encodeURIComponent(p) + '&limit=1')) || [];
+      if (!o.length) await this.snsTmpDel(p).catch(() => {});
+    }
   },
   async xpost(body) {
     const s = await freshSession();
@@ -554,7 +564,7 @@ function makeDemo() {
   mkp('ロゴ 缶バッジ', '缶バッジ', [[null, null, 200, 60, 7]]);
   mkp('KEEP IT!! T', 'Tシャツ', [['S', '白', 2500, 1000, 0], ['M', '白', 2500, 1000, 1], ['L', '黒', 2500, 1000, 3]], { air_type1_role: 'color', air_type2_role: 'size' });
   mkp('STS TOUR TEE', 'Tシャツ', [['L', null, 3000, 1200, 0], ['XL', null, 3000, 1200, 3]], { co_share: 0.5, air_type1_role: 'size', air_type2_role: null });
-  const RC = []; const MV = []; const ORD = new Map(); const RR = []; const TP = []; const LV = []; const AB = []; const AM = []; const AI = []; const LF = []; const LP = []; const IS = []; const GS = []; const SP = [];
+  const RC = []; const MV = []; const ORD = new Map(); const RR = []; const TP = []; const LV = []; const AB = []; const AM = []; const AI = []; const LF = []; const LP = []; const IS = []; const GS = []; const SP = []; const SS = [];
 const SG = [{ id: 's1', title: 'ウィズ', kind: 'original', artist: null, aliases: 'with', notes: null, duration_sec: 215, is_active: true }, { id: 's2', title: 'ゼロ', kind: 'original', artist: null, aliases: null, notes: null, duration_sec: 190, is_active: true }, { id: 's3', title: '残響', kind: 'original', artist: null, aliases: 'zankyo', notes: null, duration_sec: 240, is_active: true }]; const SI = [];
   const allV = () => PR.flatMap(x => x.vars.map(v => ({ ...v, product: x.p })));
 
@@ -715,6 +725,9 @@ const SG = [{ id: 's1', title: 'ウィズ', kind: 'original', artist: null, alia
     async gfSchedList(id) { await wait(); return GS.filter(x => x.live_id === id); },
     async gfSchedAdd(r) { await wait(); GS.push({ id: 'g' + GS.length, status: 'pending', ...r }); },
     async gfSchedDel(id) { await wait(); const i = GS.findIndex(x => x.id === id); if (i >= 0) GS.splice(i, 1); },
+    async snsSchedList() { await wait(); return SS.filter(x => x.status !== 'done').slice(); },
+    async snsSchedAdd(r) { await wait(); SS.push({ id: 's' + SS.length, status: 'pending', created_at: new Date().toISOString(), ...r }); },
+    async snsSchedDel(r) { await wait(); const i = SS.findIndex(x => x.id === r.id); if (i >= 0) SS.splice(i, 1); },
     async snsTmpUpload(f) { await wait(); return { path: 'ig/demo.mp4', url: 'https://example.com/demo.mp4' }; },
     async snsTmpDel() { await wait(); },
     async igpost(b) { await wait(); if (b.action === 'status') return { ok: true, connected: true, account: '@demo' }; if (b.action === 'reelStart') return { ok: true, id: 'r1' }; if (b.action === 'reelFinish') return { ok: true, done: true, id: 'm1', url: 'https://www.instagram.com/', message: 'Instagramにリールを公開しました(デモ)' }; return { ok: true, id: '1', url: 'https://www.instagram.com/', message: b.action === 'check' ? 'Instagram「@demo」に接続できました' : 'Instagramに公開しました(デモ)' }; },

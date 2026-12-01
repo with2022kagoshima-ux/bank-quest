@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=103';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=104';
 import * as R from './rules.js?v=92';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=103';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=104';
 
 // replaceChildren は null を文字の「null」にしてしまうため、空の要素は取り除く
 const _rc = Element.prototype.replaceChildren;
@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-103'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-104'),
   ]);
 }
 
@@ -903,7 +903,7 @@ const liveKind = k => (k === 'host' ? '主催' : '出演');
 const dshow = d => String(d).slice(0, 10).replaceAll('-', '/');
 
 // ---------- SNS投稿(ショート動画をまとめて) ----------
-const SNS_NAME = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram', x: 'X' };
+const SNS_NAME = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram', x: 'X', schedule: '予約' };
 const SNS_ICO = { tiktok: '🎵', youtube: '▶️', instagram: '📷', x: '𝕏' };
 async function snsView() {
   const my = ++renderId;
@@ -923,6 +923,76 @@ async function snsView() {
   const liveSel = h('select', {}, h('option', { value: '' }, 'ひも付けない'), ...lives.map(l => h('option', { value: l.id }, String(l.live_date || '').slice(0, 10).replaceAll('-', '/') + ' ' + (l.event_name || ''))));
   const fullText = () => [cap.value.trim(), tags.value.trim()].filter(Boolean).join('\n\n');
   const status = h('div', { class: 'lsub', style: 'margin-top:8px;white-space:pre-wrap' });
+
+  // --- サムネイル ---
+  let stripSeq = 0;
+  const thMode = h('select', {}, h('option', { value: 'none' }, '指定しない（各SNSのおまかせ）'), h('option', { value: 'frame' }, '動画の中から選ぶ'), h('option', { value: 'image' }, '画像をアップロード'));
+  const thSlider = h('input', { type: 'range', min: 0, max: 100, value: 0, step: 1, style: 'width:100%' });
+  const thTime = h('div', { class: 'lsub' }, '0:00.0');
+  const thStrip = h('div', { style: 'display:flex;gap:4px;overflow-x:auto;margin-top:8px' });
+  const thFrameBox = h('div', { style: 'display:none;margin-top:8px' }, h('div', { class: 'lsub' }, '上の動画プレビューで場面を見ながら、スライダーか下のコマで選んでください。'), thSlider, thTime, thStrip);
+  const thFile = h('input', { type: 'file', accept: 'image/*' });
+  const thImg = h('img', { style: 'display:none;max-width:100%;max-height:220px;border-radius:12px;margin-top:8px' });
+  const thImgBox = h('div', { style: 'display:none;margin-top:8px' }, thFile, thImg);
+  const thNote = h('div', { class: 'lsub', style: 'margin-top:6px' });
+  const thMs = () => Math.round(Number(thSlider.value) * 100);
+  const fmtT = ms => Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0') + '.' + Math.floor(ms / 100) % 10;
+  thSlider.addEventListener('input', () => { thTime.textContent = fmtT(thMs()); try { prev.pause(); prev.currentTime = thMs() / 1000; } catch (e) { /* 動画未読み込み */ } });
+  const buildStrip = async () => {
+    const my2 = ++stripSeq; thStrip.replaceChildren();
+    const dur = prev.duration; if (!file.files[0] || !isFinite(dur) || !dur) return;
+    thSlider.max = Math.max(1, Math.floor(dur * 10));
+    const v = h('video', { muted: true, playsinline: true, preload: 'auto' }); v.muted = true; v.src = prev.dataset.u;
+    await new Promise(r => { v.onloadeddata = r; v.onerror = r; setTimeout(r, 4000); });
+    for (let i = 0; i < 8; i++) {
+      if (my2 !== stripSeq) return;
+      const t = dur * (i + 0.5) / 8; v.currentTime = t;
+      await new Promise(r => { v.onseeked = r; setTimeout(r, 1500); });
+      const c = document.createElement('canvas'); c.width = 60; c.height = Math.round(60 * ((v.videoHeight || 16) / (v.videoWidth || 9))) || 106;
+      try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); } catch (e) { continue; }
+      const im = h('img', { src: c.toDataURL('image/jpeg', 0.6), style: 'height:96px;border-radius:6px;cursor:pointer;flex:none' });
+      im.onclick = () => { thSlider.value = Math.round(t * 10); thSlider.dispatchEvent(new Event('input')); };
+      thStrip.append(im);
+    }
+  };
+  const toJpeg = async (drawFn, w, hgt) => {
+    const maxW = 1080, k = Math.min(1, maxW / w);
+    const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(hgt * k);
+    drawFn(c.getContext('2d'), c.width, c.height);
+    for (const q of [0.9, 0.8, 0.65]) { const b = await new Promise(r => c.toBlob(r, 'image/jpeg', q)); if (b && b.size < 1900000) return b; }
+    throw new Error('サムネイル画像が大きすぎます');
+  };
+  const frameBlob = async ms => {
+    const v = h('video', { muted: true, playsinline: true, preload: 'auto' }); v.muted = true; v.src = prev.dataset.u;
+    await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('動画を読み込めませんでした')); });
+    v.currentTime = ms / 1000; await new Promise(r => { v.onseeked = r; setTimeout(r, 2500); });
+    return toJpeg((cx, w2, h2) => cx.drawImage(v, 0, 0, w2, h2), v.videoWidth, v.videoHeight);
+  };
+  const imageBlob = async f2 => {
+    const im = new Image(); const u = URL.createObjectURL(f2);
+    try { await new Promise((res, rej) => { im.onload = res; im.onerror = () => rej(new Error('画像を読み込めませんでした')); im.src = u; }); return await toJpeg((cx, w2, h2) => cx.drawImage(im, 0, 0, w2, h2), im.naturalWidth, im.naturalHeight); }
+    finally { URL.revokeObjectURL(u); }
+  };
+  const thumbBlob = async () => thMode.value === 'frame' ? frameBlob(thMs()) : thMode.value === 'image' && thFile.files[0] ? imageBlob(thFile.files[0]) : null;
+  const thCoverMs = () => thMode.value === 'frame' ? thMs() : null;
+  thFile.addEventListener('change', () => { const f2 = thFile.files[0]; if (thImg.dataset.u) URL.revokeObjectURL(thImg.dataset.u); if (f2) { const u = URL.createObjectURL(f2); thImg.dataset.u = u; thImg.src = u; thImg.style.display = ''; } else thImg.style.display = 'none'; upd(); });
+  thMode.addEventListener('change', () => { thFrameBox.style.display = thMode.value === 'frame' ? '' : 'none'; thImgBox.style.display = thMode.value === 'image' ? '' : 'none'; upd(); });
+  prev.addEventListener('loadedmetadata', buildStrip);
+  const b64of = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+
+  // --- 投稿日時 ---
+  const schedMode = h('select', {}, h('option', { value: 'now' }, '今すぐ投稿'), h('option', { value: 'at' }, '日時を指定して予約'));
+  const whenI = h('input', { type: 'datetime-local', style: 'display:none;margin-top:8px' });
+  const schedNote = h('div', { class: 'lsub', style: 'margin-top:6px' });
+  const isSched = () => schedMode.value === 'at';
+  const schedAt = () => new Date(whenI.value);
+  schedMode.addEventListener('change', () => {
+    whenI.style.display = isSched() ? '' : 'none';
+    if (isSched() && !whenI.value) { const d = new Date(Date.now() + 3600000); d.setMinutes(0, 0, 0); whenI.value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
+    schedNote.textContent = isSched() ? 'Instagram・TikTokは、時間になるとサーバーが自動で投稿します（アプリを閉じていてもOK）。YouTubeは、すぐ動画を送って、YouTube側の予約公開にします。動画は50MBまで、投稿が終わるまで一時的にサーバーに置きます。' : '';
+    upd();
+  });
+  whenI.addEventListener('input', () => upd());
 
   // --- 投稿先 ---
   const mkChk = () => h('input', { type: 'checkbox', style: 'width:20px;height:20px;flex:none' });
@@ -968,6 +1038,14 @@ async function snsView() {
       ttNote.textContent = discI.checked ? 'あなたの投稿は「' + (thirdI.checked ? '有料の提携' : '宣伝用コンテンツ') + '」として表示されます。' : '';
     }
     if (ytChk.checked && !(title.value.trim() || cap.value.trim())) probs.push('YouTubeのタイトルか説明文を入れてください');
+    if (isSched()) {
+      if (!whenI.value || isNaN(schedAt())) probs.push('予約する日時を入れてください');
+      else if (schedAt().getTime() < Date.now() + 2 * 60000) probs.push('2分以上先の日時にしてください');
+      if (f && f.size > 50 * 1048576 && (ttChk.checked || igChk.checked)) probs.push('予約投稿は50MBまでの動画です（いま ' + (f.size / 1048576).toFixed(0) + 'MB）');
+    }
+    if (thMode.value === 'image' && !thFile.files[0]) probs.push('サムネイルの画像を選んでください');
+    thNote.textContent = thMode.value === 'none' ? '' : 'Instagram・YouTubeには選んだ画像を使います。TikTokは、動画のコマを選んだ場合だけ反映されます（画像のアップロードはTikTok側が対応していません）。YouTubeの画像サムネは、チャンネルの確認が済んでいないと反映されないことがあります。';
+    go.textContent = isSched() ? '🕒 予約する' : '選んだSNSに投稿する';
     go.disabled = probs.length > 0;
     goNote.textContent = probs.join(' / ');
   };
@@ -1042,7 +1120,7 @@ async function snsView() {
   };
   const postTt = async f => {
     say('tiktok', '準備中…');
-    const init = await api.ttpost({ action: 'direct', size: f.size, title: fullText().slice(0, 2200), privacy: ttPv.value, disableComment: !cmI.checked, disableDuet: !duI.checked, disableStitch: !stI.checked, brandOrganic: discI.checked && ownI.checked, brandContent: discI.checked && thirdI.checked });
+    const init = await api.ttpost({ action: 'direct', size: f.size, title: fullText().slice(0, 2200), privacy: ttPv.value, disableComment: !cmI.checked, disableDuet: !duI.checked, disableStitch: !stI.checked, brandOrganic: discI.checked && ownI.checked, brandContent: discI.checked && thirdI.checked, coverMs: thCoverMs() });
     await putChunks(init, f, 'tiktok');
     say('tiktok', 'TikTokで処理中…');
     let st = '';
@@ -1054,7 +1132,7 @@ async function snsView() {
     const t = (title.value.trim() || cap.value.trim().split('\n')[0]).slice(0, 100);
     const desc = [fullText(), ytShorts.checked ? '#Shorts' : ''].filter(Boolean).join('\n\n');
     say('youtube', '準備中…');
-    const init = await api.ytpost({ action: 'init', title: t, description: desc, size: f.size, mime: f.type || 'video/mp4', origin: location.origin, privacy: ytPv.value });
+    const init = await api.ytpost({ action: 'init', title: t, description: desc, size: f.size, mime: f.type || 'video/mp4', origin: location.origin, privacy: ytPv.value, publishAt: isSched() ? schedAt().toISOString() : undefined });
     const j = await new Promise((res, rej) => {
       const x = new XMLHttpRequest(); x.open('PUT', init.uploadUrl);
       x.setRequestHeader('Content-Type', f.type || 'video/mp4');
@@ -1063,35 +1141,68 @@ async function snsView() {
       x.onerror = () => rej(new Error('アップロードが途中で止まりました。電波のよい場所でもう一度お試しください'));
       x.send(f);
     });
-    say('youtube', 'アップロードできました（' + ({ private: '非公開', unlisted: '限定公開', public: '公開' })[ytPv.value] + '）');
-    await record('youtube', { privacy: ytPv.value, ext_id: j.id, url: 'https://youtu.be/' + j.id });
+    let thNg = '';
+    try { const tb = await thumbBlob(); if (tb) { say('youtube', 'サムネイルを設定中…'); await api.ytpost({ action: 'thumb', videoId: j.id, b64: await b64of(tb) }); } } catch (e) { thNg = '（サムネイルは設定できませんでした: ' + errMsg(e) + '）'; }
+    say('youtube', (isSched() ? '予約できました（' + schedAt().toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' に公開）' : 'アップロードできました（' + ({ private: '非公開', unlisted: '限定公開', public: '公開' })[ytPv.value] + '）') + thNg);
+    await record('youtube', { privacy: isSched() ? '予約 ' + schedAt().toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ytPv.value, ext_id: j.id, url: 'https://youtu.be/' + j.id });
   };
   const postIg = async f => {
     say('instagram', '動画を準備中…');
-    let tmp = null;
+    let tmp = null, cov = null;
     try {
       tmp = await api.snsTmpUpload(f);
+      const tb = await thumbBlob();
+      if (tb) cov = await api.snsTmpUpload(tb);
       say('instagram', 'Instagramに送信中…');
-      const st = await api.igpost({ action: 'reelStart', videoUrl: tmp.url, caption: fullText().slice(0, 2200) });
+      const st = await api.igpost({ action: 'reelStart', videoUrl: tmp.url, coverUrl: cov ? cov.url : undefined, caption: fullText().slice(0, 2200) });
       say('instagram', 'Instagramで処理中…（1〜2分かかります）');
       let out = null;
       for (let t = 0; t < 50; t++) { await new Promise(r => setTimeout(r, 3000)); const p = await api.igpost({ action: 'reelFinish', id: st.id }); if (p.done) { out = p; break; } }
       if (!out) throw new Error('Instagram側の処理が終わりませんでした。しばらくしてからInstagramで確認してください');
       say('instagram', '公開できました');
       await record('instagram', { privacy: '公開', ext_id: out.id, url: out.url || null });
-    } finally { if (tmp) api.snsTmpDel(tmp.path).catch(() => {}); }
+    } finally { if (tmp) api.snsTmpDel(tmp.path).catch(() => {}); if (cov) api.snsTmpDel(cov.path).catch(() => {}); }
+  };
+  const schedList = h('div', {});
+  let schedRows = [];
+  const SST = { pending: '予約中', processing: '送信済み・処理中', running: '処理中', failed: '失敗' };
+  const drawSched = () => {
+    schedList.replaceChildren(...(!schedRows.length ? [h('p', { class: 'empty' }, '予約中の投稿はありません。')] : schedRows.map(r => h('div', { class: 'lrow', style: 'align-items:flex-start;gap:8px' },
+      h('div', { style: 'min-width:0;flex:1' },
+        h('div', {}, h('b', {}, (SNS_ICO[r.dest] || '') + ' ' + (SNS_NAME[r.dest] || r.dest)), h('span', { class: 'lsub' }, '  ' + new Date(r.run_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + '・' + (SST[r.status] || r.status))),
+        h('div', { class: 'lsub', style: 'overflow-wrap:anywhere' }, r.title || String(r.caption || '').split('\n')[0] || ''),
+        r.status === 'failed' && r.result ? h('div', { class: 'lsub', style: 'color:#e66' }, r.result) : null),
+      r.status === 'running' ? null : h('button', { class: 'btn small ghost', onclick: async () => { if (!(await confirmBox(r.status === 'failed' ? 'この記録を消しますか？' : 'この予約を取り消しますか？', r.status === 'failed' ? '' : '時間になっても投稿されません。', '取り消す'))) return; try { await api.snsSchedDel(r); await reloadSched(); } catch (e) { toast(errMsg(e), 'err'); } } }, r.status === 'failed' ? '消す' : '取り消す')))));
+  };
+  const reloadSched = async () => { try { schedRows = await api.snsSchedList(); } catch (e) { schedRows = []; } drawSched(); };
+  const scheduleIgTt = async f => {
+    const at = schedAt().toISOString();
+    say('schedule', '動画をサーバーに置いています…');
+    const v = await api.snsTmpUpload(f);
+    let th = null; const tb = igChk.checked ? await thumbBlob() : null;
+    if (tb) th = await api.snsTmpUpload(tb);
+    const base = { run_at: at, video_path: v.path, title: title.value.trim() || cap.value.trim().split('\n')[0] || '', caption: fullText().slice(0, 2200), live_id: liveSel.value || null, created_by: state.by || null };
+    if (ttChk.checked) await api.snsSchedAdd({ ...base, dest: 'tiktok', thumb_ms: thCoverMs(), opts: { privacy: ttPv.value, disableComment: !cmI.checked, disableDuet: !duI.checked, disableStitch: !stI.checked, brandOrganic: discI.checked && ownI.checked, brandContent: discI.checked && thirdI.checked } });
+    if (igChk.checked) await api.snsSchedAdd({ ...base, dest: 'instagram', thumb_path: th ? th.path : null, thumb_ms: th ? null : thCoverMs(), opts: {} });
   };
   go.onclick = async () => {
     const f = file.files[0]; if (!f || go.disabled) return;
-    const dests = [ttChk.checked && 'TikTok（' + (LBL[ttPv.value] || '') + '）', ytChk.checked && 'YouTube（' + ({ private: '非公開', unlisted: '限定公開', public: '公開' })[ytPv.value] + '）', igChk.checked && 'Instagram（リール・公開）'].filter(Boolean);
+    const dests = [ttChk.checked && 'TikTok（' + (LBL[ttPv.value] || '') + '）', ytChk.checked && 'YouTube（' + ({ private: '非公開', unlisted: '限定公開', public: '公開' })[ytPv.value] + '）', igChk.checked && 'Instagram（リール・' + (isSched() ? '予約公開' : '公開') + '）'].filter(Boolean);
     const pub = (ttChk.checked && ttPv.value === 'PUBLIC_TO_EVERYONE') || (ytChk.checked && ytPv.value === 'public') || igChk.checked;
-    if (!(await confirmBox('この内容で投稿しますか？', '動画: ' + f.name + '（' + (f.size / 1048576).toFixed(1) + 'MB）\n投稿先: ' + dests.join(' / ') + '\n\n' + fullText().slice(0, 300) + (pub ? '\n\n※「公開」の投稿は、すぐ誰でも見られる状態になります。' : '') + '\n\nアップロード中はこの画面を閉じないでください。', '投稿する'))) return;
+    if (!(await confirmBox(isSched() ? 'この内容で予約しますか？' : 'この内容で投稿しますか？', (isSched() ? '投稿日時: ' + schedAt().toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + '\n' : '') + '動画: ' + f.name + '（' + (f.size / 1048576).toFixed(1) + 'MB）\n投稿先: ' + dests.join(' / ') + '\n\n' + fullText().slice(0, 300) + (pub ? '\n\n※「公開」の投稿は、すぐ誰でも見られる状態になります。' : '') + '\n\nアップロード中はこの画面を閉じないでください。', isSched() ? '予約する' : '投稿する'))) return;
     go.disabled = true; lines.clear(); status.textContent = '';
     let ok = 0;
-    if (ttChk.checked) { try { await postTt(f); ok++; } catch (e) { say('tiktok', '失敗: ' + errMsg(e)); } }
-    if (ytChk.checked) { try { await postYt(f); ok++; } catch (e) { say('youtube', '失敗: ' + errMsg(e)); } }
-    if (igChk.checked) { try { await postIg(f); ok++; } catch (e) { say('instagram', '失敗: ' + errMsg(e)); } }
-    if (ok) toast(ok + '件、投稿しました', 'ok');
+    if (isSched()) {
+      if (ttChk.checked || igChk.checked) { try { await scheduleIgTt(f); ok += (ttChk.checked ? 1 : 0) + (igChk.checked ? 1 : 0); say('schedule', '予約しました（' + schedAt().toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + '）'); } catch (e) { say('schedule', '予約に失敗: ' + errMsg(e)); } }
+      if (ytChk.checked) { try { await postYt(f); ok++; } catch (e) { say('youtube', '失敗: ' + errMsg(e)); } }
+      if (ok) toast(ok + '件、予約しました', 'ok');
+      await reloadSched();
+    } else {
+      if (ttChk.checked) { try { await postTt(f); ok++; } catch (e) { say('tiktok', '失敗: ' + errMsg(e)); } }
+      if (ytChk.checked) { try { await postYt(f); ok++; } catch (e) { say('youtube', '失敗: ' + errMsg(e)); } }
+      if (igChk.checked) { try { await postIg(f); ok++; } catch (e) { say('instagram', '失敗: ' + errMsg(e)); } }
+      if (ok) toast(ok + '件、投稿しました', 'ok');
+    }
     await reloadHist();
     upd();
   };
@@ -1119,16 +1230,19 @@ async function snsView() {
   };
   const reloadHist = async () => { try { hist = await api.snsPosts(); histOk = true; } catch (e) { histOk = false; } drawHist(); };
   drawHist();
+  reloadSched();
 
   const row = (chk, label, opts) => h('div', { style: 'margin-top:10px' }, h('label', { style: 'display:flex;gap:8px;align-items:center;font-weight:700' }, chk, label), opts);
   body.replaceChildren(
     h('section', { class: 'card' }, h('div', { class: 'cap' }, '🎬 動画と文章'),
       field('動画', file), prev, fileNote,
       field('タイトル（YouTube用）', title), field('キャプション', cap), field('ハッシュタグ', tags), field('ライブにひも付ける（任意）', liveSel)),
+    h('section', { class: 'card', style: 'margin-top:10px' }, h('div', { class: 'cap' }, '🖼 サムネイル'), field('サムネイル', thMode), thFrameBox, thImgBox, thNote),
+    h('section', { class: 'card', style: 'margin-top:10px' }, h('div', { class: 'cap' }, '🕒 投稿日時'), field('いつ投稿する？', schedMode), whenI, schedNote),
     h('section', { class: 'card' }, h('div', { class: 'cap' }, '🚀 自動で投稿するSNS'),
       row(ttChk, '🎵 TikTok', ttOpts), row(ytChk, '▶️ YouTube（ショート）', ytOpts), row(igChk, '📷 Instagram（リール）', igOpts), go, goNote, status),
-    manualCard('instagram', '自動投稿を使わずに、自分でInstagramアプリから投稿したときは、文章をコピーして、ここに記録できます。'),
     manualCard('x', '動画つきの自動投稿は準備中です。いまは文章をコピーして、Xから投稿してください。'),
+    h('section', { class: 'card', style: 'margin-top:10px' }, h('div', { class: 'cap' }, '🕒 予約中の投稿'), schedList),
     h('section', { class: 'card', style: 'margin-top:10px' }, h('div', { class: 'cap' }, '🗂 投稿の履歴'), histBox));
   upd();
 }
