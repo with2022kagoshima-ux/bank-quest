@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=105';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=106';
 import * as R from './rules.js?v=92';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=105';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=106';
 
 // replaceChildren は null を文字の「null」にしてしまうため、空の要素は取り除く
 const _rc = Element.prototype.replaceChildren;
@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-105'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-106'),
   ]);
 }
 
@@ -914,7 +914,9 @@ async function snsView() {
   try { hist = await api.snsPosts(); } catch (e) { histOk = false; }
   if (my !== renderId) return;
 
-  const file = h('input', { type: 'file', accept: 'video/*' });
+  const file = h('input', { type: 'file', accept: 'video/*,image/*' });
+  const prevImg = h('img', { style: 'display:none;max-width:100%;max-height:260px;border-radius:12px;margin-top:8px' });
+  const isImg = () => !!(file.files[0] && /^image\//.test(file.files[0].type));
   const prev = h('video', { controls: true, muted: true, playsinline: true, style: 'display:none;width:100%;max-height:260px;border-radius:12px;margin-top:8px;background:#000' });
   const fileNote = h('div', { class: 'lsub', style: 'margin-top:4px' });
   const title = h('input', { type: 'text', maxlength: 100, placeholder: '空ならキャプションの1行目を使います' });
@@ -1042,7 +1044,8 @@ async function snsView() {
     const body2 = wpBodyHtml(links);
     if (!body2.trim()) throw new Error('本文が空です。キャプションを入れるか、リンクを入れる設定にしてください');
     let image;
-    if (wpUseThumb.checked && thMode.value !== 'none') { try { const tb = await thumbBlob(); if (tb) image = { name: 'news-' + Date.now().toString(36) + '.jpg', mime: 'image/jpeg', b64: await b64of(tb) }; } catch (e) { /* 画像なしで続ける */ } }
+    if (isImg() && file.files[0]) { try { const ib = await imageBlob(file.files[0]); image = { name: 'news-' + Date.now().toString(36) + '.jpg', mime: 'image/jpeg', b64: await b64of(ib) }; } catch (e) { /* 画像なしで続ける */ } }
+    else if (wpUseThumb.checked && thMode.value !== 'none') { try { const tb = await thumbBlob(); if (tb) image = { name: 'news-' + Date.now().toString(36) + '.jpg', mime: 'image/jpeg', b64: await b64of(tb) }; } catch (e) { /* 画像なしで続ける */ } }
     const j = await api.wpPublish({ title: wpFinalTitle(), content: body2, kind: 'news', forceNew: true, publish: !isSched() && wpPub.value === 'publish', publishAt: isSched() ? schedAt().toISOString() : undefined, image });
     say('wordpress', j.message || '送信しました');
     await record('wordpress', { title: wpFinalTitle(), privacy: isSched() ? '予約公開' : j.status === 'publish' ? '公開' : '下書き', ext_id: j.id, url: j.url });
@@ -1083,10 +1086,15 @@ async function snsView() {
     wpSchedBox.style.display = wpPreset === 'sched' ? '' : 'none';
     const probs = [];
     const vidDest = ttChk.checked || ytChk.checked || igChk.checked;
-    if (!f && (vidDest || !wpChk.checked)) probs.push('動画を選んでください');
+    if (!f && (vidDest || !wpChk.checked)) probs.push('動画か写真を選んでください');
+    if (isImg()) {
+      if (ttChk.checked) probs.push('TikTokは動画だけ送れます（写真は選べません）');
+      if (ytChk.checked) probs.push('YouTubeは動画だけ送れます（写真は選べません）');
+      if (igChk.checked && isSched()) probs.push('写真のInstagram投稿は、予約にできません（いますぐ投稿のみ）');
+    }
     if (!vidDest && !wpChk.checked) probs.push('投稿するSNSを選んでください');
     if (wpChk.checked && !wpTitle.value.trim()) probs.push('HPのNEWSの見出しを入れてください');
-    if (igChk.checked) { if (!igOk) probs.push('Instagramの連携を確認してください'); if (f && f.size > 50 * 1048576) probs.push('Instagramへは50MBまでの動画しか送れません（いま ' + (f.size / 1048576).toFixed(0) + 'MB）'); }
+    if (igChk.checked) { if (!igOk) probs.push('Instagramの連携を確認してください'); if (f && !isImg() && f.size > 50 * 1048576) probs.push('Instagramへは50MBまでの動画しか送れません（いま ' + (f.size / 1048576).toFixed(0) + 'MB）'); }
     if (ttChk.checked) {
       if (!ci) probs.push('TikTokの連携を確認してください');
       else {
@@ -1103,6 +1111,7 @@ async function snsView() {
       else if (schedAt().getTime() < Date.now() + 2 * 60000) probs.push('2分以上先の日時にしてください');
       if (f && f.size > 50 * 1048576 && (ttChk.checked || igChk.checked)) probs.push('予約投稿は50MBまでの動画です（いま ' + (f.size / 1048576).toFixed(0) + 'MB）');
     }
+    thMode.disabled = isImg();
     if (thMode.value === 'image' && !thFile.files[0]) probs.push('サムネイルの画像を選んでください');
     thNote.textContent = thMode.value === 'none' ? '' : 'Instagram・YouTubeには選んだ画像を使います。TikTokは、動画のコマを選んだ場合だけ反映されます（画像のアップロードはTikTok側が対応していません）。YouTubeの画像サムネは、チャンネルの確認が済んでいないと反映されないことがあります。';
     go.textContent = isSched() ? '🕒 予約する' : '選んだSNSに投稿する';
@@ -1152,8 +1161,11 @@ async function snsView() {
   file.addEventListener('change', () => {
     const f = file.files[0];
     if (prev.dataset.u) URL.revokeObjectURL(prev.dataset.u);
-    if (f) { const u = URL.createObjectURL(f); prev.dataset.u = u; prev.src = u; prev.style.display = ''; fileNote.textContent = f.name + '（' + (f.size / 1048576).toFixed(1) + 'MB）' + (f.size > 64 * 1048576 ? ' ※TikTokには64MB以下の動画しか送れません' : ''); }
-    else { prev.style.display = 'none'; fileNote.textContent = ''; }
+    if (prevImg.dataset.u) URL.revokeObjectURL(prevImg.dataset.u);
+    prev.dataset.u = ''; prevImg.dataset.u = '';
+    if (f && isImg()) { const u = URL.createObjectURL(f); prevImg.dataset.u = u; prevImg.src = u; prevImg.style.display = ''; prev.style.display = 'none'; prev.removeAttribute('src'); fileNote.textContent = f.name + '（写真 ' + (f.size / 1048576).toFixed(1) + 'MB）'; if (thMode.value !== 'none') { thMode.value = 'none'; thMode.dispatchEvent(new Event('change')); } }
+    else if (f) { prevImg.style.display = 'none'; const u = URL.createObjectURL(f); prev.dataset.u = u; prev.src = u; prev.style.display = ''; fileNote.textContent = f.name + '（' + (f.size / 1048576).toFixed(1) + 'MB）' + (f.size > 64 * 1048576 ? ' ※TikTokには64MB以下の動画しか送れません' : ''); }
+    else { prev.style.display = 'none'; prevImg.style.display = 'none'; fileNote.textContent = ''; }
     upd();
   });
 
@@ -1209,7 +1221,21 @@ async function snsView() {
     if (ytPv.value !== 'private' || isSched()) postedLinks.push(['YouTube', 'https://youtu.be/' + j.id]);
     await record('youtube', { privacy: isSched() ? '予約 ' + schedAt().toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ytPv.value, ext_id: j.id, url: 'https://youtu.be/' + j.id });
   };
+  const postIgPhoto = async f => {
+    say('instagram', '写真を準備中…');
+    let tmp = null;
+    try {
+      const jb = await imageBlob(f);
+      tmp = await api.snsTmpUpload(jb);
+      say('instagram', 'Instagramに送信中…');
+      const out = await api.igpost({ action: 'post', format: 'feed', imageUrl: tmp.url, caption: fullText().slice(0, 2200) });
+      say('instagram', '公開できました');
+      if (out.url) postedLinks.push(['Instagram', out.url]);
+      await record('instagram', { privacy: '公開（写真）', ext_id: out.id, url: out.url || null });
+    } finally { if (tmp) api.snsTmpDel(tmp.path).catch(() => {}); }
+  };
   const postIg = async f => {
+    if (isImg()) return postIgPhoto(f);
     say('instagram', '動画を準備中…');
     let tmp = null, cov = null;
     try {
@@ -1253,7 +1279,7 @@ async function snsView() {
     const f = file.files[0]; if (go.disabled) return;
     const dests = [ttChk.checked && 'TikTok（' + (LBL[ttPv.value] || '') + '）', ytChk.checked && 'YouTube（' + ({ private: '非公開', unlisted: '限定公開', public: '公開' })[ytPv.value] + '）', igChk.checked && 'Instagram（リール・' + (isSched() ? '予約公開' : '公開') + '）', wpChk.checked && 'HP NEWS（' + (isSched() ? '予約公開' : wpPub.value === 'publish' ? '公開' : '下書き') + '）'].filter(Boolean);
     const pub = (ttChk.checked && ttPv.value === 'PUBLIC_TO_EVERYONE') || (ytChk.checked && ytPv.value === 'public') || igChk.checked || (wpChk.checked && !isSched() && wpPub.value === 'publish');
-    if (!(await confirmBox(isSched() ? 'この内容で予約しますか？' : 'この内容で投稿しますか？', (isSched() ? '投稿日時: ' + schedAt().toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + '\n' : '') + (f ? '動画: ' + f.name + '（' + (f.size / 1048576).toFixed(1) + 'MB）\n' : '') + (wpChk.checked ? 'HP見出し: ' + wpFinalTitle() + '\n' : '') + '投稿先: ' + dests.join(' / ') + '\n\n' + fullText().slice(0, 300) + (pub ? '\n\n※「公開」の投稿は、すぐ誰でも見られる状態になります。' : '') + '\n\nアップロード中はこの画面を閉じないでください。', isSched() ? '予約する' : '投稿する'))) return;
+    if (!(await confirmBox(isSched() ? 'この内容で予約しますか？' : 'この内容で投稿しますか？', (isSched() ? '投稿日時: ' + schedAt().toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + '\n' : '') + (f ? (isImg() ? '写真: ' : '動画: ') + f.name + '（' + (f.size / 1048576).toFixed(1) + 'MB）\n' : '') + (wpChk.checked ? 'HP見出し: ' + wpFinalTitle() + '\n' : '') + '投稿先: ' + dests.join(' / ') + '\n\n' + fullText().slice(0, 300) + (pub ? '\n\n※「公開」の投稿は、すぐ誰でも見られる状態になります。' : '') + '\n\nアップロード中はこの画面を閉じないでください。', isSched() ? '予約する' : '投稿する'))) return;
     go.disabled = true; lines.clear(); status.textContent = '';
     let ok = 0;
     postedLinks.length = 0;
@@ -1302,12 +1328,12 @@ async function snsView() {
   const row = (chk, label, opts) => h('div', { style: 'margin-top:10px' }, h('label', { style: 'display:flex;gap:8px;align-items:center;font-weight:700' }, chk, label), opts);
   body.replaceChildren(
     h('section', { class: 'card' }, h('div', { class: 'cap' }, '🎬 動画と文章'),
-      field('動画', file), prev, fileNote,
+      field('動画・写真', file), prev, prevImg, fileNote,
       field('タイトル（YouTube用）', title), field('キャプション', cap), field('ハッシュタグ', tags), field('ライブにひも付ける（任意）', liveSel)),
     h('section', { class: 'card', style: 'margin-top:10px' }, h('div', { class: 'cap' }, '🖼 サムネイル'), field('サムネイル', thMode), thFrameBox, thImgBox, thNote),
     h('section', { class: 'card', style: 'margin-top:10px' }, h('div', { class: 'cap' }, '🕒 投稿日時'), field('いつ投稿する？', schedMode), whenI, schedNote),
     h('section', { class: 'card' }, h('div', { class: 'cap' }, '🚀 自動で投稿するSNS'),
-      row(ttChk, '🎵 TikTok', ttOpts), row(ytChk, '▶️ YouTube（ショート）', ytOpts), row(igChk, '📷 Instagram（リール）', igOpts), row(wpChk, '🌐 HP（NEWS）', wpOpts), go, goNote, status),
+      row(ttChk, '🎵 TikTok', ttOpts), row(ytChk, '▶️ YouTube（ショート）', ytOpts), row(igChk, '📷 Instagram（リール・写真）', igOpts), row(wpChk, '🌐 HP（NEWS）', wpOpts), go, goNote, status),
     manualCard('x', '動画つきの自動投稿は準備中です。いまは文章をコピーして、Xから投稿してください。'),
     h('section', { class: 'card', style: 'margin-top:10px' }, h('div', { class: 'cap' }, '🕒 予約中の投稿'), schedList),
     h('section', { class: 'card', style: 'margin-top:10px' }, h('div', { class: 'cap' }, '🗂 投稿の履歴'), histBox));
