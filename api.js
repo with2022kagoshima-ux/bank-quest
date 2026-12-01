@@ -481,6 +481,23 @@ const real = {
     if (!j.ok) throw new ApiError(j.message || 'Instagramでエラーが発生しました', 'api');
     return j;
   },
+  async snsTmpUpload(file) {
+    const s = await freshSession();
+    const ext = /quicktime/.test(file.type) ? 'mov' : 'mp4';
+    const path = `ig/${crypto.randomUUID()}.${ext}`;
+    let r;
+    try { r = await fetch(`${C.url}/storage/v1/object/sns-tmp/${path}`, { method: 'POST', headers: { apikey: C.key, Authorization: `Bearer ${s.access}`, 'Content-Type': file.type || 'video/mp4', 'x-upsert': 'false' }, body: file }); }
+    catch { throw new ApiError('通信できません。電波のある場所でもう一度お試しください。', 'net'); }
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new ApiError(/size|too large|exceed/i.test(j.message || '') ? '動画が大きすぎます(50MBまで)' : (j.message || '動画を一時保存できませんでした'), 'api'); }
+    const g = await fetch(`${C.url}/storage/v1/object/sign/sns-tmp/${path}`, { method: 'POST', headers: { apikey: C.key, Authorization: `Bearer ${s.access}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ expiresIn: 3600 }) });
+    const j2 = await g.json().catch(() => ({}));
+    if (!g.ok || !j2.signedURL) throw new ApiError('動画のURLを作れませんでした', 'api');
+    return { path, url: `${C.url}/storage/v1${j2.signedURL}` };
+  },
+  async snsTmpDel(path) {
+    const s = await freshSession();
+    await fetch(`${C.url}/storage/v1/object/sns-tmp/${path}`, { method: 'DELETE', headers: { apikey: C.key, Authorization: `Bearer ${s.access}` } });
+  },
   async xpost(body) {
     const s = await freshSession();
     let r;
@@ -698,7 +715,9 @@ const SG = [{ id: 's1', title: 'ウィズ', kind: 'original', artist: null, alia
     async gfSchedList(id) { await wait(); return GS.filter(x => x.live_id === id); },
     async gfSchedAdd(r) { await wait(); GS.push({ id: 'g' + GS.length, status: 'pending', ...r }); },
     async gfSchedDel(id) { await wait(); const i = GS.findIndex(x => x.id === id); if (i >= 0) GS.splice(i, 1); },
-    async igpost(b) { await wait(); return { ok: true, id: '1', url: 'https://www.instagram.com/', message: b.action === 'check' ? 'Instagram「@demo」に接続できました' : 'Instagramに公開しました(デモ)' }; },
+    async snsTmpUpload(f) { await wait(); return { path: 'ig/demo.mp4', url: 'https://example.com/demo.mp4' }; },
+    async snsTmpDel() { await wait(); },
+    async igpost(b) { await wait(); if (b.action === 'status') return { ok: true, connected: true, account: '@demo' }; if (b.action === 'reelStart') return { ok: true, id: 'r1' }; if (b.action === 'reelFinish') return { ok: true, done: true, id: 'm1', url: 'https://www.instagram.com/', message: 'Instagramにリールを公開しました(デモ)' }; return { ok: true, id: '1', url: 'https://www.instagram.com/', message: b.action === 'check' ? 'Instagram「@demo」に接続できました' : 'Instagramに公開しました(デモ)' }; },
     async xpost(b) { await wait(); if (b.action === 'connect') return { ok: true, url: '#/home' }; return { ok: true, id: '1', url: 'https://x.com/', message: b.action === 'check' ? 'X「@demo」として接続できました' : 'Xに投稿しました(デモ)' }; },
     async ytpost(b) { await wait(); if (b.action === 'connect') return { ok: true, url: '#/home' }; return { ok: true, message: 'YouTubeと連携できています(デモ)', uploadUrl: '' }; },
     async ttpost(b) { await wait(); if (b.action === 'connect') return { ok: true, url: '#/home' }; return { ok: true, message: 'TikTokと連携できています(デモ)', uploadUrl: '' }; },

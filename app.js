@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=102';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=103';
 import * as R from './rules.js?v=92';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=102';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=103';
 
 // replaceChildren は null を文字の「null」にしてしまうため、空の要素は取り除く
 const _rc = Element.prototype.replaceChildren;
@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-102'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-103'),
   ]);
 }
 
@@ -926,7 +926,9 @@ async function snsView() {
 
   // --- 投稿先 ---
   const mkChk = () => h('input', { type: 'checkbox', style: 'width:20px;height:20px;flex:none' });
-  const ttChk = mkChk(), ytChk = mkChk();
+  const ttChk = mkChk(), ytChk = mkChk(), igChk = mkChk();
+  const igOpts = h('div', { style: 'display:none;margin:8px 0 0 28px' });
+  let igOk = false;
   const ttOpts = h('div', { style: 'display:none;margin:8px 0 0 28px' });
   const ytOpts = h('div', { style: 'display:none;margin:8px 0 0 28px' });
   const ytPv = h('select', {}, h('option', { value: 'private' }, '非公開'), h('option', { value: 'unlisted' }, '限定公開（URLを知る人のみ）'), h('option', { value: 'public' }, '公開'));
@@ -949,10 +951,12 @@ async function snsView() {
     const f = file.files[0];
     ttOpts.style.display = ttChk.checked ? '' : 'none';
     ytOpts.style.display = ytChk.checked ? '' : 'none';
+    igOpts.style.display = igChk.checked ? '' : 'none';
     discBox.style.display = discI.checked ? '' : 'none';
     const probs = [];
     if (!f) probs.push('動画を選んでください');
-    if (!ttChk.checked && !ytChk.checked) probs.push('投稿するSNSを選んでください');
+    if (!ttChk.checked && !ytChk.checked && !igChk.checked) probs.push('投稿するSNSを選んでください');
+    if (igChk.checked) { if (!igOk) probs.push('Instagramの連携を確認してください'); if (f && f.size > 50 * 1048576) probs.push('Instagramへは50MBまでの動画しか送れません（いま ' + (f.size / 1048576).toFixed(0) + 'MB）'); }
     if (ttChk.checked) {
       if (!ci) probs.push('TikTokの連携を確認してください');
       else {
@@ -988,8 +992,23 @@ async function snsView() {
     }
     upd();
   };
+  const loadIg = async () => {
+    igOpts.replaceChildren(h('div', { class: 'lsub' }, 'Instagramの連携を確認中…'));
+    try {
+      const j = await api.igpost({ action: 'status' });
+      if (!j.connected) throw new Error('Instagramがまだ連携されていません');
+      igOk = true;
+      igOpts.replaceChildren(h('p', { class: 'muted' }, '投稿先アカウント: ' + (j.account || '')), h('div', { class: 'lsub' }, 'リールとして、すぐに公開されます（取り消しはInstagramで行います）。動画は縦長(9:16)のMP4・50MBまで。送るために動画を一時的にサーバーへ置き、投稿後に消します。'));
+    } catch (e) {
+      igOk = false;
+      igOpts.replaceChildren(h('div', { class: 'lsub', style: 'color:#e66' }, errMsg(e)),
+        h('button', { class: 'btn small ghost', onclick: async () => { try { const j = await api.igpost({ action: 'connect' }); location.href = j.url; } catch (e2) { toast(errMsg(e2), 'err'); } } }, '🔗 Instagramと連携する'));
+    }
+    upd();
+  };
+  igChk.addEventListener('change', () => { if (igChk.checked && !igOk) loadIg(); upd(); });
   ttChk.addEventListener('change', () => { if (ttChk.checked && !ci) loadTt(); upd(); });
-  [ytChk, ytPv, ttPv, discI, ownI, thirdI, title, cap].forEach(x => { x.addEventListener('change', upd); x.addEventListener('input', upd); });
+  [ytChk, igChk, ytPv, ttPv, discI, ownI, thirdI, title, cap].forEach(x => { x.addEventListener('change', upd); x.addEventListener('input', upd); });
   file.addEventListener('change', () => {
     const f = file.files[0];
     if (prev.dataset.u) URL.revokeObjectURL(prev.dataset.u);
@@ -1047,15 +1066,31 @@ async function snsView() {
     say('youtube', 'アップロードできました（' + ({ private: '非公開', unlisted: '限定公開', public: '公開' })[ytPv.value] + '）');
     await record('youtube', { privacy: ytPv.value, ext_id: j.id, url: 'https://youtu.be/' + j.id });
   };
+  const postIg = async f => {
+    say('instagram', '動画を準備中…');
+    let tmp = null;
+    try {
+      tmp = await api.snsTmpUpload(f);
+      say('instagram', 'Instagramに送信中…');
+      const st = await api.igpost({ action: 'reelStart', videoUrl: tmp.url, caption: fullText().slice(0, 2200) });
+      say('instagram', 'Instagramで処理中…（1〜2分かかります）');
+      let out = null;
+      for (let t = 0; t < 50; t++) { await new Promise(r => setTimeout(r, 3000)); const p = await api.igpost({ action: 'reelFinish', id: st.id }); if (p.done) { out = p; break; } }
+      if (!out) throw new Error('Instagram側の処理が終わりませんでした。しばらくしてからInstagramで確認してください');
+      say('instagram', '公開できました');
+      await record('instagram', { privacy: '公開', ext_id: out.id, url: out.url || null });
+    } finally { if (tmp) api.snsTmpDel(tmp.path).catch(() => {}); }
+  };
   go.onclick = async () => {
     const f = file.files[0]; if (!f || go.disabled) return;
-    const dests = [ttChk.checked && 'TikTok（' + (LBL[ttPv.value] || '') + '）', ytChk.checked && 'YouTube（' + ({ private: '非公開', unlisted: '限定公開', public: '公開' })[ytPv.value] + '）'].filter(Boolean);
-    const pub = (ttChk.checked && ttPv.value === 'PUBLIC_TO_EVERYONE') || (ytChk.checked && ytPv.value === 'public');
+    const dests = [ttChk.checked && 'TikTok（' + (LBL[ttPv.value] || '') + '）', ytChk.checked && 'YouTube（' + ({ private: '非公開', unlisted: '限定公開', public: '公開' })[ytPv.value] + '）', igChk.checked && 'Instagram（リール・公開）'].filter(Boolean);
+    const pub = (ttChk.checked && ttPv.value === 'PUBLIC_TO_EVERYONE') || (ytChk.checked && ytPv.value === 'public') || igChk.checked;
     if (!(await confirmBox('この内容で投稿しますか？', '動画: ' + f.name + '（' + (f.size / 1048576).toFixed(1) + 'MB）\n投稿先: ' + dests.join(' / ') + '\n\n' + fullText().slice(0, 300) + (pub ? '\n\n※「公開」の投稿は、すぐ誰でも見られる状態になります。' : '') + '\n\nアップロード中はこの画面を閉じないでください。', '投稿する'))) return;
     go.disabled = true; lines.clear(); status.textContent = '';
     let ok = 0;
     if (ttChk.checked) { try { await postTt(f); ok++; } catch (e) { say('tiktok', '失敗: ' + errMsg(e)); } }
     if (ytChk.checked) { try { await postYt(f); ok++; } catch (e) { say('youtube', '失敗: ' + errMsg(e)); } }
+    if (igChk.checked) { try { await postIg(f); ok++; } catch (e) { say('instagram', '失敗: ' + errMsg(e)); } }
     if (ok) toast(ok + '件、投稿しました', 'ok');
     await reloadHist();
     upd();
@@ -1091,8 +1126,8 @@ async function snsView() {
       field('動画', file), prev, fileNote,
       field('タイトル（YouTube用）', title), field('キャプション', cap), field('ハッシュタグ', tags), field('ライブにひも付ける（任意）', liveSel)),
     h('section', { class: 'card' }, h('div', { class: 'cap' }, '🚀 自動で投稿するSNS'),
-      row(ttChk, '🎵 TikTok', ttOpts), row(ytChk, '▶️ YouTube（ショート）', ytOpts), go, goNote, status),
-    manualCard('instagram', 'リール動画の自動投稿は、Instagram側の審査が済むまで使えません。いまは文章をコピーして、Instagramアプリから投稿してください。'),
+      row(ttChk, '🎵 TikTok', ttOpts), row(ytChk, '▶️ YouTube（ショート）', ytOpts), row(igChk, '📷 Instagram（リール）', igOpts), go, goNote, status),
+    manualCard('instagram', '自動投稿を使わずに、自分でInstagramアプリから投稿したときは、文章をコピーして、ここに記録できます。'),
     manualCard('x', '動画つきの自動投稿は準備中です。いまは文章をコピーして、Xから投稿してください。'),
     h('section', { class: 'card', style: 'margin-top:10px' }, h('div', { class: 'cap' }, '🗂 投稿の履歴'), histBox));
   upd();
