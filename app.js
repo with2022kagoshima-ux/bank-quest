@@ -1,8 +1,10 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=109';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=110';
 import * as R from './rules.js?v=92';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=109';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=110';
+// X有料会員（長文OK）かどうか。端末ごとの設定で、初期は有料会員（文字数を気にしない）
+try { R.setXPremium(localStorage.getItem('bq_x_premium') !== '0'); } catch (e) { /* 保存できなくても動く */ }
 
 // replaceChildren は null を文字の「null」にしてしまうため、空の要素は取り除く
 const _rc = Element.prototype.replaceChildren;
@@ -214,7 +216,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-109'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-110'),
   ]);
 }
 
@@ -2334,6 +2336,9 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
     const full = R.composeText(k, c);
     const body = h('textarea', { rows: 9, class: 'area', autocomplete: 'off', readonly: sns ? null : true }); body.value = sns ? (c.body || '') : full;
     const tags = sns ? h('input', { type: 'text', autocomplete: 'off', value: c.hashtags || '' }) : null;
+    const xPremChk = h('input', { type: 'checkbox', checked: R.xLimit() > 280 ? true : null });
+    xPremChk.addEventListener('change', () => { try { localStorage.setItem('bq_x_premium', xPremChk.checked ? '1' : '0'); } catch (e) { /* noop */ } R.setXPremium(xPremChk.checked); reload(); });
+    const xPrem = k === 'x' ? h('label', { class: 'chk', style: 'display:flex;gap:8px;align-items:center;margin:4px 0 8px' }, xPremChk, ' Xの有料会員（長文OK。文字数を気にせず、Instagramと同じ長さの文章にする）') : null;
     const tp = k === 'instagram' || k === 'x' ? tagPanel(k, ml, body) : null;
     if (tp) tagGet[k] = tp.getTags; if (sns) { bodyEls[k] = body; if (tags) tagEls[k] = tags; }
     // 文章を直しただけでは画面を作り直さない（タグ付けのチェックなどが途切れるため）
@@ -2345,7 +2350,7 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
     const det = h('details', { class: 'card ann', open: ANN_OPEN.has(dk) ? true : null },
       h('summary', {}, h('b', {}, def.name), ' ', h('i', { class: 'tag ' + (st === 'manualDone' ? 'ok' : st === 'skipped' ? 'dead' : 'mid') }, R.STATUS[st].label), p?.edited ? h('i', { class: 'tag' }, '編集済み') : null),
       k === 'youtube' || k === 'wordpress' || k === 'googleForm' ? h('div', { class: 'lsub' }, 'タイトル: ' + (c.title || '')) : null,
-      body, tags ? field('ハッシュタグ', tags) : null, tp ? tp.el : null,
+      xPrem, body, tags ? field('ハッシュタグ', tags) : null, tp ? tp.el : null,
       h('div', { class: 'lsub' }, chk.counters.map(x => `${x.label} ${x.value}/${x.max}`).join(' ・ ')),
       ...chk.issues.map(i => h('div', { class: 'lsub', style: i.level === 'error' ? 'color:#c0392b' : '' }, (i.level === 'error' ? '⚠️ ' : 'ℹ️ ') + i.msg)),
       h('div', { class: 'row', style: 'margin-top:8px;gap:8px;flex-wrap:wrap' },
