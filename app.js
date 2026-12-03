@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=108';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=109';
 import * as R from './rules.js?v=92';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=108';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=109';
 
 // replaceChildren は null を文字の「null」にしてしまうため、空の要素は取り除く
 const _rc = Element.prototype.replaceChildren;
@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-108'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-109'),
   ]);
 }
 
@@ -1517,7 +1517,7 @@ async function liveFormView(id) {
       const ni = { official_title: E.official.value.trim() || null, open_time: E.open.value.trim(), start_time: E.start.value.trim(), end_time: E.end.value.trim(), ticket_price: E.price.value.trim(), performers: E.performers.value, reserve_url: E.reserve.value.trim(),
         ann: { ...(E.address.value.trim() ? { venueAddress: E.address.value.trim() } : {}), ...(E.bitVenue.value.trim() ? { bitVenue: E.bitVenue.value.trim() } : {}), ...(E.bitAddress.value.trim() ? { bitAddress: E.bitAddress.value.trim() } : {}), ...(E.drink.value.trim() ? { drinkFee: E.drink.value.trim() } : {}), ...(E.bonus.value.trim() ? { bonus: E.bonus.value.trim() } : {}), ...(E.sales.value.trim() ? { salesMethod: E.sales.value.trim() } : {}), ...(E.shops.value.trim() ? { shops: E.shops.value } : {}),
           ...(E.notes.value.trim() ? { notes: E.notes.value.trim() } : {}), ...(E.announce.value.trim() ? { announcement: E.announce.value.trim() } : {}), ...(E.playguide.value.trim() ? { playguideUrl: E.playguide.value.trim() } : {}),
-          ...(st.head !== null ? { snsHead: st.head === '' ? ' ' : st.head } : {}), ...(E.actLabel.value.trim() ? { actLabel: E.actLabel.value.trim() } : {}), ...(E.shopLabel.value.trim() ? { shopLabel: E.shopLabel.value.trim() } : {}), ...(pr.checked ? {} : { profileReserve: false }) } };
+          ...(st.head !== null ? { snsHead: st.head === '' ? ' ' : st.head } : {}), ...(E.actLabel.value.trim() ? { actLabel: E.actLabel.value.trim() } : {}), ...(E.shopLabel.value.trim() ? { shopLabel: E.shopLabel.value.trim() } : {}), ...(pr.checked ? {} : { profileReserve: false }), ...(a.releaseAt ? { releaseAt: a.releaseAt } : {}) } };
       return { nl, ni };
     };
     function refresh() {
@@ -1720,6 +1720,7 @@ function annModal(l, info, done) {
     try {
       const n = {}; for (const [k, el] of els) { const v = el.value.trim(); if (v) n[k] = v; }
       if (pr.checked === false) n.profileReserve = false;
+      if (a.releaseAt) n.releaseAt = a.releaseAt;
       await api.saveLiveInfo(l.id, { ann: Object.keys(n).length ? n : null }); m.close(); toast('保存しました', 'ok'); done();
     } catch (e) { msg.textContent = errMsg(e); ok.disabled = false; }
   } }, '保存する');
@@ -1964,6 +1965,11 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
   const ml = mkAnnLive(l, info);
   const pm = new Map(posts.map(p => [p.dest, p]));
   const block = R.publishBlockReason(ml);
+  // 解禁日時：全SNS共通。入れておくと、各SNSの「🕒 予約」の日時に自動で入る
+  let curAnn = { ...(info.ann || {}) };
+  const relIn = h('input', { type: 'datetime-local', value: curAnn.releaseAt || '' });
+  relIn.addEventListener('change', async () => { try { const n = { ...curAnn }; if (relIn.value) n.releaseAt = relIn.value; else delete n.releaseAt; await api.saveLiveInfo(l.id, { ann: Object.keys(n).length ? n : null }); curAnn = n; toast(relIn.value ? '解禁日時を保存しました' : '解禁日時を消しました', 'ok'); } catch (e) { toast(errMsg(e), 'err'); } });
+  const tagGet = {}, bodyEls = {}, tagEls = {};
   const copy = async t => { try { await navigator.clipboard.writeText(t); toast('コピーしました', 'ok'); } catch { toast('コピーできませんでした。文章を長押ししてコピーしてください', 'err'); } };
   const save = async (k, patch) => { try { await api.saveLivePost(l.id, k, patch, state.by); reload(); } catch (e) { toast(errMsg(e), 'err'); } };
   const flyerImage = async () => {
@@ -1974,9 +1980,9 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
     const hx = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await bl.arrayBuffer()))).slice(0, 6).map(x => x.toString(16).padStart(2, '0')).join('');
     return { name: 'flyer-' + hx + (fl.mime === 'image/png' ? '.png' : '.jpg'), mime: fl.mime, b64 };
   };
-  const sendWp = async (c, p, publish, publishAt) => {
+  const sendWp = async (c, p, publish, publishAt, silent) => {
     if (block) { toast(block, 'err'); return; }
-    const ok = await confirmBox(publishAt ? '公式サイトに予約公開しますか？' : publish ? '公式サイトに公開しますか？' : '公式サイトに下書きを送りますか？', (publishAt ? new Date(publishAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' に自動で公開されます。それまでは公式サイトに表示されません。' : publish ? '公開すると、すぐに公式サイトに表示されます。' : '下書きとして作成します(公開はされません)。同じタイトルの投稿があれば、その内容を更新します。') + '\nタイトル: ' + (c.title || ''), publishAt ? '予約する' : publish ? '公開する' : '下書きを送る');
+    const ok = silent || await confirmBox(publishAt ? '公式サイトに予約公開しますか？' : publish ? '公式サイトに公開しますか？' : '公式サイトに下書きを送りますか？', (publishAt ? new Date(publishAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' に自動で公開されます。それまでは公式サイトに表示されません。' : publish ? '公開すると、すぐに公式サイトに表示されます。' : '下書きとして作成します(公開はされません)。同じタイトルの投稿があれば、その内容を更新します。') + '\nタイトル: ' + (c.title || ''), publishAt ? '予約する' : publish ? '公開する' : '下書きを送る');
     if (!ok) return;
     try {
       const pr = await api.wpPublish({ title: c.title, content: c.body, kind: 'live', probe: true });
@@ -1993,7 +1999,7 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
   const schedWp = (c, p) => {
     if (block) { toast(block, 'err'); return; }
     const d0 = new Date(Date.now() + 86400000); const pad = n => String(n).padStart(2, '0');
-    const when = h('input', { type: 'datetime-local', value: d0.getFullYear() + '-' + pad(d0.getMonth() + 1) + '-' + pad(d0.getDate()) + 'T19:00' });
+    const when = h('input', { type: 'datetime-local', value: relIn.value || (d0.getFullYear() + '-' + pad(d0.getMonth() + 1) + '-' + pad(d0.getDate()) + 'T19:00') });
     const m = modal([
       h('h3', {}, '公式サイトに予約公開'),
       h('p', { class: 'muted' }, '指定した日時に、WordPressが自動で公開します（このアプリを開いていなくても大丈夫です）。公開前は、WordPressの管理画面で日時の変更や取り消しができます。'),
@@ -2161,10 +2167,16 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
         r.result && (r.status === 'failed' || r.status === 'missed') ? h('span', { style: 'color:#c0392b' }, r.result) : null)));
     } catch (e) { /* 予約の表が使えない時は何も出さない */ }
   };
+  const gfAdd = async (c, at) => {
+    let imageUrl = '';
+    try { const im = await flyerImage(); if (im) { const mm = await api.wpPublish({ mediaOnly: true, image: im }); imageUrl = (mm && mm.url) || ''; } } catch (e) { toast('フライヤー画像を用意できなかったため、画像なしで予約します', 'err'); }
+    await api.gfSchedAdd({ live_id: l.id, run_at: at.toISOString(), created_by: state.by || null, payload: { imageUrl, title: c.title, body: c.body, options: c.options, required: !!c.required, dateKey: R.formDateKey(String(l.live_date || '').slice(0, 10)), venue: R.venuePlainName(ml) } });
+    loadGfSched();
+  };
   const schedGf = (c, p) => {
     if (block) { toast(block, 'err'); return; }
     const d0 = new Date(Date.now() + 86400000); const pad = n => String(n).padStart(2, '0');
-    const when = h('input', { type: 'datetime-local', value: d0.getFullYear() + '-' + pad(d0.getMonth() + 1) + '-' + pad(d0.getDate()) + 'T19:00' });
+    const when = h('input', { type: 'datetime-local', value: relIn.value || (d0.getFullYear() + '-' + pad(d0.getMonth() + 1) + '-' + pad(d0.getDate()) + 'T19:00') });
     const m = modal([
       h('h3', {}, 'Googleフォームに予約追加'),
       h('p', { class: 'muted' }, '指定した日時に、チケット予約のGoogleフォームへこの公演の質問を自動で追加します（予約受付の開始に使えます。1分ごとに確認するので、数分ずれることがあります）。追加される前なら、ここから取り消せます。'),
@@ -2175,12 +2187,7 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
           const at = new Date(when.value);
           if (!when.value || isNaN(at)) { toast('日時を入れてください', 'err'); return; }
           if (at.getTime() < Date.now() + 2 * 60000) { toast('2分以上先の日時にしてください', 'err'); return; }
-          try {
-            let imageUrl = '';
-            try { const im = await flyerImage(); if (im) { const mm = await api.wpPublish({ mediaOnly: true, image: im }); imageUrl = (mm && mm.url) || ''; } } catch (e) { toast('フライヤー画像を用意できなかったため、画像なしで予約します', 'err'); }
-            await api.gfSchedAdd({ live_id: l.id, run_at: at.toISOString(), created_by: state.by || null, payload: { imageUrl, title: c.title, body: c.body, options: c.options, required: !!c.required, dateKey: R.formDateKey(String(l.live_date || '').slice(0, 10)), venue: R.venuePlainName(ml) } });
-            m.close(); toast('予約しました', 'ok'); loadGfSched();
-          } catch (e) { toast(errMsg(e), 'err'); }
+          try { await gfAdd(c, at); m.close(); toast('予約しました', 'ok'); } catch (e) { toast(errMsg(e), 'err'); }
         } }, '予約する'))]);
   };
   loadGfSched();
@@ -2233,7 +2240,7 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
     const utags = getTags ? getTags() : [];
     const d0 = new Date(Date.now() + 86400000); const pad = n => String(n).padStart(2, '0');
     const fmt = h('select', { class: 'sel' }, h('option', { value: 'feed' }, 'フィード(正方形/フライヤー・文章・写真タグ)'), h('option', { value: 'story' }, 'ストーリー(画像のみ)'));
-    const when = h('input', { type: 'datetime-local', value: d0.getFullYear() + '-' + pad(d0.getMonth() + 1) + '-' + pad(d0.getDate()) + 'T19:00' });
+    const when = h('input', { type: 'datetime-local', value: relIn.value || (d0.getFullYear() + '-' + pad(d0.getMonth() + 1) + '-' + pad(d0.getDate()) + 'T19:00') });
     const prev = h('p', { class: 'muted', style: 'max-height:40dvh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y' });
     const draw = () => { const st = fmt.value === 'story'; const fl = igFile(st); prev.textContent = '画像: ' + (fl ? (fl.name || (st ? 'ストーリー' : '正方形/フライヤー')) : '（まだありません）') + (st ? '\n(ストーリーには文章は付きません)' : (utags.length ? '\n写真タグ: ' + utags.map(x => '@' + x).join(' ') : '') + '\n\n' + caption); };
     fmt.addEventListener('change', draw); draw();
@@ -2262,6 +2269,15 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
     ]);
   };
   loadSched();
+  const igAdd = async (at, caption, utags) => {
+    const fl = igFile(false);
+    if (!fl) throw new Error('Instagram: 先に正方形(またはフライヤー)の画像を用意してください');
+    if (fl.mime !== 'image/jpeg') throw new Error('Instagram: 送れるのはJPEG画像だけです');
+    if (!caption.trim()) throw new Error('Instagram: 投稿する文章が空です');
+    const url = await igUpload(fl);
+    await api.igSchedAdd({ live_id: l.id, format: 'feed', image_url: url, caption, user_tags: utags, run_at: at.toISOString(), created_by: state.by || null });
+    loadSched();
+  };
   const sendIg = async (c, p, bodyEl, tagsEl, format, getTags) => {
     if (block) { toast(block, 'err'); return; }
     const isStory = format === 'story';
@@ -2285,6 +2301,32 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
       toast(j.message, 'ok'); reload();
     } catch (e) { toast(errMsg(e), 'err'); }
   };
+  const contentNow = k => { const gen = R.generateContent(ml, k); const p = pm.get(k); let c = p && p.edited ? { ...gen, body: p.body ?? gen.body, hashtags: p.hashtags ?? gen.hashtags } : gen; if (k === 'instagram' && bodyEls[k]) c = { ...c, body: bodyEls[k].value, hashtags: tagEls[k] ? tagEls[k].value : c.hashtags }; return c; };
+  const bulkSched = () => {
+    if (block) { toast(block, 'err'); return; }
+    const at = new Date(relIn.value);
+    if (!relIn.value || isNaN(at)) { toast('先に解禁日時を入れてください', 'err'); return; }
+    if (at.getTime() < Date.now() + 2 * 60000) { toast('2分以上先の日時にしてください', 'err'); return; }
+    const chk = (on) => h('input', { type: 'checkbox', checked: on ? true : null });
+    const hasIg = !!igFile(false);
+    const cWp = chk(true), cIg = chk(hasIg), cGf = chk(true);
+    const lab = (el, t) => h('label', { class: 'chk', style: 'display:flex;gap:8px;align-items:center;margin:6px 0' }, el, t);
+    const when = at.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const msg = h('p', { class: 'muted' });
+    const go = h('button', { class: 'btn', onclick: async () => {
+      go.disabled = true; const done = [], bad = [];
+      const step = async (name, fn) => { try { await fn(); done.push(name); } catch (e) { bad.push(name + '：' + errMsg(e)); } };
+      if (cWp.checked) await step('公式サイト', () => sendWp(contentNow('wordpress'), pm.get('wordpress'), false, at.toISOString(), true));
+      if (cIg.checked) { const c = contentNow('instagram'); await step('Instagram', () => igAdd(at, R.composeText('instagram', c), tagGet.instagram ? tagGet.instagram() : [])); }
+      if (cGf.checked) await step('Googleフォーム', () => gfAdd(contentNow('googleForm'), at));
+      m.close();
+      toast(done.length ? '予約しました: ' + done.join('・') + (bad.length ? '（失敗: ' + bad.join(' / ') + '）' : '') : '予約できませんでした: ' + bad.join(' / '), done.length && !bad.length ? 'ok' : 'err');
+    } }, '予約する');
+    const m = modal([h('h3', {}, '🕒 ' + when + ' に一括予約'), h('p', { class: 'muted' }, '選んだ先すべてに、この日時で予約します。文章は、下の各カードの内容（直したものを含む）が使われます。'),
+      lab(cWp, '公式サイト(WordPress)に予約公開'), lab(cIg, 'Instagramのフィードに予約投稿' + (hasIg ? '' : '（画像がまだありません）')), lab(cGf, 'Googleフォームに予約追加'),
+      h('p', { class: 'lsub' }, 'X・TikTok・YouTubeは、このアプリからは日時の予約ができないため含まれません。'), msg,
+      h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: () => m.close() }, 'やめる'), go)]);
+  };
   const cards = ANN_DESTS.map(k => {
     const def = R.getDestination(k); const gen = R.generateContent(ml, k); const p = pm.get(k);
     const c = p && p.edited ? { ...gen, body: p.body ?? gen.body, hashtags: p.hashtags ?? gen.hashtags } : gen;
@@ -2293,6 +2335,7 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
     const body = h('textarea', { rows: 9, class: 'area', autocomplete: 'off', readonly: sns ? null : true }); body.value = sns ? (c.body || '') : full;
     const tags = sns ? h('input', { type: 'text', autocomplete: 'off', value: c.hashtags || '' }) : null;
     const tp = k === 'instagram' || k === 'x' ? tagPanel(k, ml, body) : null;
+    if (tp) tagGet[k] = tp.getTags; if (sns) { bodyEls[k] = body; if (tags) tagEls[k] = tags; }
     // 文章を直しただけでは画面を作り直さない（タグ付けのチェックなどが途切れるため）
     const quiet = async () => { try { await api.saveLivePost(l.id, k, { body: body.value, hashtags: tags.value, edited: true }, state.by); } catch (e) { toast(errMsg(e), 'err'); } };
     if (sns) body.addEventListener('change', quiet);
@@ -2353,7 +2396,11 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
   });
   return h('section', { class: 'card' }, h('div', { class: 'cap' }, '📝 投稿先ごとの文章と進行'),
     h('p', { class: 'hint' }, '上の情報から、投稿先ごとの文章を自動で作ります。コピーして各サービスに貼り、投稿したら状態を「手動で完了」にしてください。'),
-    block ? h('p', { class: 'hint', style: 'color:#c0392b' }, '⚠️ ' + block) : null, ...cards,
+    block ? h('p', { class: 'hint', style: 'color:#c0392b' }, '⚠️ ' + block) : null,
+    h('div', { class: 'card', style: 'margin:8px 0' }, h('div', { class: 'cap' }, '⏰ 解禁日時（全SNS共通）'),
+      h('p', { class: 'hint' }, '入れておくと、下の各「🕒 予約」の日時に自動で入ります。「一括予約」なら、公式サイト・Instagram・Googleフォームをまとめて予約できます。'),
+      relIn, h('div', { class: 'row', style: 'margin-top:8px;gap:8px;flex-wrap:wrap' }, h('button', { class: 'btn small', onclick: bulkSched }, '🕒 この日時で一括予約'), h('button', { class: 'btn small ghost', onclick: () => { relIn.value = ''; relIn.dispatchEvent(new Event('change')); } }, '解禁日時を消す'))),
+    ...cards,
     conf ? null : h('button', { class: 'btn small ghost', style: 'margin-top:10px', onclick: () => { location.hash = '#/live-form?id=' + l.id; } }, '✏️ 告知の情報を編集(特典・出店・見出しなど)'));
 }
 const liveTabs = new Map();
