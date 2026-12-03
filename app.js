@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=111';
-import * as R from './rules.js?v=111';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=112';
+import * as R from './rules.js?v=112';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=111';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=112';
 // X有料会員（長文OK）かどうか。端末ごとの設定で、初期は有料会員（文字数を気にしない）
 try { R.setXPremium(localStorage.getItem('bq_x_premium') !== '0'); } catch (e) { /* 保存できなくても動く */ }
 
@@ -49,6 +49,12 @@ function modal(content) {
   back.addEventListener('click', e => { if (e.target === back) back.remove(); });
   document.body.append(back);
   return { close: () => back.remove() };
+}
+// 予約の日時が半年以上先のとき、年の入れ間違い（今年なのに来年になっている等）がないか確認する
+async function okFar(at) {
+  if (!(at instanceof Date) || isNaN(at) || at.getTime() < Date.now() + 180 * 86400000) return true;
+  const t = at.toLocaleString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return confirmBox('日時を確認してください', t + ' は、半年以上先です。年を間違えていませんか？（今年のつもりが、来年になっているなど）', 'このまま予約する');
 }
 function confirmBox(title, body, okLabel) {
   return new Promise(res => {
@@ -216,7 +222,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-111'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-112'),
   ]);
 }
 
@@ -1279,6 +1285,7 @@ async function snsView() {
   };
   go.onclick = async () => {
     const f = file.files[0]; if (go.disabled) return;
+    if (isSched() && !(await okFar(schedAt()))) return;
     const dests = [ttChk.checked && 'TikTok（' + (LBL[ttPv.value] || '') + '）', ytChk.checked && 'YouTube（' + ({ private: '非公開', unlisted: '限定公開', public: '公開' })[ytPv.value] + '）', igChk.checked && 'Instagram（リール・' + (isSched() ? '予約公開' : '公開') + '）', wpChk.checked && 'HP NEWS（' + (isSched() ? '予約公開' : wpPub.value === 'publish' ? '公開' : '下書き') + '）'].filter(Boolean);
     const pub = (ttChk.checked && ttPv.value === 'PUBLIC_TO_EVERYONE') || (ytChk.checked && ytPv.value === 'public') || igChk.checked || (wpChk.checked && !isSched() && wpPub.value === 'publish');
     if (!(await confirmBox(isSched() ? 'この内容で予約しますか？' : 'この内容で投稿しますか？', (isSched() ? '投稿日時: ' + schedAt().toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + '\n' : '') + (f ? (isImg() ? '写真: ' : '動画: ') + f.name + '（' + (f.size / 1048576).toFixed(1) + 'MB）\n' : '') + (wpChk.checked ? 'HP見出し: ' + wpFinalTitle() + '\n' : '') + '投稿先: ' + dests.join(' / ') + '\n\n' + fullText().slice(0, 300) + (pub ? '\n\n※「公開」の投稿は、すぐ誰でも見られる状態になります。' : '') + '\n\nアップロード中はこの画面を閉じないでください。', isSched() ? '予約する' : '投稿する'))) return;
@@ -2008,10 +2015,11 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
       field('公開する日時', when),
       h('div', { class: 'row' },
         h('button', { class: 'btn ghost', onclick: () => m.close() }, 'やめる'),
-        h('button', { class: 'btn', onclick: () => {
+        h('button', { class: 'btn', onclick: async () => {
           const at = new Date(when.value);
           if (!when.value || isNaN(at)) { toast('日時を入れてください', 'err'); return; }
           if (at.getTime() < Date.now() + 2 * 60000) { toast('2分以上先の日時にしてください', 'err'); return; }
+          if (!(await okFar(at))) return;
           m.close(); sendWp(c, p, false, at.toISOString());
         } }, '予約する'))]);
   };
@@ -2189,6 +2197,7 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
           const at = new Date(when.value);
           if (!when.value || isNaN(at)) { toast('日時を入れてください', 'err'); return; }
           if (at.getTime() < Date.now() + 2 * 60000) { toast('2分以上先の日時にしてください', 'err'); return; }
+          if (!(await okFar(at))) return;
           try { await gfAdd(c, at); m.close(); toast('予約しました', 'ok'); } catch (e) { toast(errMsg(e), 'err'); }
         } }, '予約する'))]);
   };
@@ -2260,6 +2269,7 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
           if (!fl) { toast(isStory ? '先に「ストーリー下地を作る」でストーリー画像を作ってください' : '先に正方形(またはフライヤー)の画像を用意してください', 'err'); return; }
           if (fl.mime !== 'image/jpeg') { toast('Instagramに送れるのはJPEG画像だけです', 'err'); return; }
           if (!isStory && !caption.trim()) { toast('投稿する文章が空です', 'err'); return; }
+          if (!(await okFar(at))) return;
           m.close();
           try {
             const url = await igUpload(fl);
@@ -2304,11 +2314,12 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
     } catch (e) { toast(errMsg(e), 'err'); }
   };
   const contentNow = k => { const gen = R.generateContent(ml, k); const p = pm.get(k); let c = p && p.edited ? { ...gen, body: p.body ?? gen.body, hashtags: p.hashtags ?? gen.hashtags } : gen; if (k === 'instagram' && bodyEls[k]) c = { ...c, body: bodyEls[k].value, hashtags: tagEls[k] ? tagEls[k].value : c.hashtags }; return c; };
-  const bulkSched = () => {
+  const bulkSched = async () => {
     if (block) { toast(block, 'err'); return; }
     const at = new Date(relIn.value);
     if (!relIn.value || isNaN(at)) { toast('先に解禁日時を入れてください', 'err'); return; }
     if (at.getTime() < Date.now() + 2 * 60000) { toast('2分以上先の日時にしてください', 'err'); return; }
+    if (!(await okFar(at))) return;
     const chk = (on) => h('input', { type: 'checkbox', checked: on ? true : null });
     const hasIg = !!igFile(false);
     const cWp = chk(true), cIg = chk(hasIg), cGf = chk(true);
