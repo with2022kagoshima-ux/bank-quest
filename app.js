@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=107';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=108';
 import * as R from './rules.js?v=92';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=107';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=108';
 
 // replaceChildren は null を文字の「null」にしてしまうため、空の要素は取り除く
 const _rc = Element.prototype.replaceChildren;
@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-107'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-108'),
   ]);
 }
 
@@ -1497,7 +1497,7 @@ async function liveFormView(id) {
         const j = await api.igpost({ action: 'venueAddress', name: nm, region: E.pref.value.trim() });
         if (!j.ok) { addrCand.textContent = ''; toast(j.message || '調べられませんでした', 'err'); }
         else if (!j.candidates.length) addrCand.textContent = '住所の候補が見つかりませんでした。手で入れてください。';
-        else addrCand.replaceChildren('候補（タップで入ります。必ず会場の公式情報とあわせて確認してください）', ...j.candidates.map(c => h('button', { class: 'btn small ghost', type: 'button', style: 'display:block;margin-top:4px;text-align:left', onclick: () => { E.address.value = c.address.replace(/^〒\s*\d{3}-?\d{4}\s*/, ''); addrCand.textContent = ''; refresh(); } }, c.address + (c.source ? '（' + c.source + '）' : ''))));
+        else addrCand.replaceChildren('候補（タップで入ります。★は会場名と一緒に載っていた住所です。必ず公式情報とあわせて確認してください）', ...j.candidates.map(c => h('button', { class: 'btn small ghost', type: 'button', style: 'display:block;margin-top:4px;text-align:left', onclick: () => { E.address.value = c.address.replace(/^〒\s*\d{3}-?\d{4}\s*/, ''); addrCand.textContent = ''; refresh(); } }, (c.best ? '★おすすめ　' : '') + c.address + (c.source ? '（' + c.source + '）' : ''))));
       } catch (e) { addrCand.textContent = ''; toast(errMsg(e), 'err'); }
       addrBtn.disabled = false;
     } }, '🔎 住所を調べる');
