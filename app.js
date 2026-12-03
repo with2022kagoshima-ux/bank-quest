@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=106';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=107';
 import * as R from './rules.js?v=92';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=106';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=107';
 
 // replaceChildren は null を文字の「null」にしてしまうため、空の要素は取り除く
 const _rc = Element.prototype.replaceChildren;
@@ -214,7 +214,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-106'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-107'),
   ]);
 }
 
@@ -1410,7 +1410,7 @@ function parseOrganizerMail(raw) {
     if (di >= 0) return; const t = nf(ln);
     let m = dRe.exec(t);
     if (m) { out.date = m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0'); di = i; used.add(i); return; }
-    if (/^[^\w]*(?:日時|日程|DATE|🗓|📅)/iu.test(ln) || /\p{Extended_Pictographic}/u.test(ln.slice(0, 3))) {
+    if (/^[^\w]*(?:日時|日程|DATE|🗓|📅)/iu.test(ln) || /\p{Extended_Pictographic}/u.test(ln.slice(0, 3)) || /^\s*\d{1,2}\s*[\/月]\s*\d{1,2}\s*日?\s*(?:\([^)]*\)|[月火水木金土日]曜?日?)?\s*$/.test(t)) {
       m = dRe2.exec(t);
       if (m) { const now = new Date(); let y = now.getFullYear(); const dt = new Date(y, +m[1] - 1, +m[2]); if (dt < new Date(now.getTime() - 86400000)) y++; out.date = y + '-' + m[1].padStart(2, '0') + '-' + m[2].padStart(2, '0'); di = i; used.add(i); }
     }
@@ -1424,7 +1424,7 @@ function parseOrganizerMail(raw) {
     if (!out.price && (/(チケ|ticket|料金|ADV|前売|当日|DOOR)/i.test(head) || /💸|🎫|💴/.test(ln.slice(0, 3)))) {
       const body = nf(val(ln));
       const amt = (x) => '¥' + Number(String(x).replace(/,/g, '')).toLocaleString('en-US');
-      const adv = /(?:ADV|前売り?)\s*[:：]?\s*[¥￥]?\s*([\d,]{3,6})/i.exec(body), door = /(?:DOOR|当日)\s*[:：]?\s*[¥￥]?\s*([\d,]{3,6})/i.exec(body);
+      const adv = /(?:ADV|前売り?)\s*[:：\/]?\s*[¥￥]?\s*([\d,]{3,6})/i.exec(body), door = /(?:DOOR|当日)\s*[:：\/]?\s*[¥￥]?\s*([\d,]{3,6})/i.exec(body);
       if (adv || door) out.price = [adv ? 'ADV ' + amt(adv[1]) : '', door ? 'DOOR ' + amt(door[1]) : ''].filter(Boolean).join(' / ');
       else { const one = /[¥￥]\s*([\d,]{3,6})|([\d,]{3,6})\s*円/.exec(body); if (one) out.price = amt(one[1] || one[2]); }
       if (/ドリンク|1D|\+\s*1\s*drink|drink/i.test(body)) {
@@ -1442,7 +1442,10 @@ function parseOrganizerMail(raw) {
     }
   });
   // 公演名：日付より前の、ラベルのない最初の行
-  const nameIdx = lines.findIndex((ln, i) => !used.has(i) && (di < 0 || i < di) && !/^(お世話|お疲れ|こんにちは|いつも|拝啓)/.test(ln) && !/\p{Extended_Pictographic}/u.test(ln.slice(0, 2)) && ln.length <= 60);
+  const okName = (ln, i) => !used.has(i) && !/^(お世話|お疲れ|こんにちは|いつも|拝啓)/.test(ln) && !/\p{Extended_Pictographic}/u.test(ln.slice(0, 2)) && ln.length <= 60 && !/^(OPEN|START|ADV|DOOR|TICKET|出演|ACT)\b/i.test(nf(ln));
+  let nameIdx = lines.findIndex((ln, i) => (di < 0 || i < di) && okName(ln, i));
+  // 日付の前に無い場合は、日付の次の行を公演名とみなす（出演者の並びとは別に、直後の1行だけ）
+  if (nameIdx < 0 && di >= 0) nameIdx = lines.findIndex((ln, i) => i > di && okName(ln, i));
   if (nameIdx >= 0) { out.name = strip(lines[nameIdx]); { const mm = /^[「『【\[](.*)[」』】\]]$/.exec(out.name); if (mm) out.name = mm[1]; } used.add(nameIdx); }
   // 出演者：残りの行（見出し・URL・文章っぽい行を除く）
   lines.forEach((ln, i) => {
