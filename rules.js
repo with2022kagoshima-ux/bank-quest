@@ -332,8 +332,10 @@ export function generateContent(live, destKey) {
       const compose = (b) => [b, link, xTags].filter(Boolean).join('\n\n');
       const perfShort = [snsSection(actLabelOf(live), perf.map(shortName)), shopBlock].filter(Boolean).join('\n\n');
       const perfSlash = [inlineSection(actLabelOf(live), perf.map(shortName)), inlineSection(shopLabelOf(live), shopLines)].filter(Boolean).join('\n');
+      // 長文OK(Premium)のときは、Instagramと同じ「チケット予約は〜」の一文も入れる
+      const reserve = X_LIMIT > 280 && link && profileReserveOn(live) ? 'チケット予約は、プロフィールのリンク or DMから！' : '';
       const candidates = [
-        [block, perfBlock, tail, extra], [block, perfBlock, tail], [block, perfBlock], [block, perfShort], [block, perfSlash], [block],
+        [block, perfBlock, tail, extra, reserve], [block, perfBlock, tail, extra], [block, perfBlock, tail], [block, perfBlock], [block, perfShort], [block, perfSlash], [block],
       ].map((parts) => sns(...parts));
       const body = candidates.find((b) => countX(compose(b)) <= X_LIMIT) || candidates[candidates.length - 1];
       return { body, hashtags: xTags, link, format: 'media' };
@@ -489,7 +491,8 @@ function generateAnnouncement(a, destKey) {
       const slimAct = a.announceType === 'addAct'
         ? [added.length ? `追加出演決定！\n${added.join('\n')}` : '', inlineSection(actLabelOf(a), perf.map(shortName))]
         : main;
-      const candidates = [[info, ...main, msg], [info, ...main], [info, ...slimAct], [info, ...main.slice(0, 1)]].map((parts) => sns(...parts));
+      const reserve = X_LIMIT > 280 && link && profileReserveOn(a) ? 'チケット予約は、プロフィールのリンク or DMから！' : '';
+      const candidates = [[info, ...main, msg, reserve], [info, ...main, msg], [info, ...main], [info, ...slimAct], [info, ...main.slice(0, 1)]].map((parts) => sns(...parts));
       const body = candidates.find((b) => countX(compose(b)) <= X_LIMIT) || candidates[candidates.length - 1];
       return { body, hashtags: xTags, link, format: 'media' };
     }
