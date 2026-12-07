@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=116';
-import * as R from './rules.js?v=116';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=117';
+import * as R from './rules.js?v=117';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=116';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=117';
 // X有料会員（長文OK）かどうか。端末ごとの設定で、初期は有料会員（文字数を気にしない）
 try { R.setXPremium(localStorage.getItem('bq_x_premium') !== '0'); } catch (e) { /* 保存できなくても動く */ }
 
@@ -222,7 +222,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/07-116'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/07-117'),
   ]);
 }
 
@@ -692,6 +692,15 @@ function editProductModal(p, done) {
   const name = h('input', { type: 'text', value: p.name, autocomplete: 'off' });
   const cat = h('input', { type: 'text', value: p.category || '', autocomplete: 'off' });
   let active = p.is_active;
+  const ph = h('div', { class: 'ph-box' }); const phIn = h('input', { type: 'file', accept: 'image/*', style: 'display:none' });
+  const drawPh = () => ph.replaceChildren(p.image_url ? h('img', { class: 'ph-img', src: String(p.image_url).split('?')[0], alt: '', referrerpolicy: 'no-referrer' }) : h('div', { class: 'ph-none' }, '写真なし'),
+    h('div', { class: 'row', style: 'gap:8px;margin-top:6px' }, h('button', { type: 'button', class: 'btn small', onclick: () => phIn.click() }, p.image_url ? '📷 写真を変える' : '📷 写真を登録'),
+      p.image_url ? h('button', { type: 'button', class: 'btn small ghost', onclick: async () => { try { await api.clearProductPhoto(p.id); p.image_url = null; drawPh(); } catch (e) { toast(errMsg(e), 'err'); } } }, '外す') : null));
+  phIn.addEventListener('change', async () => {
+    const f = phIn.files[0]; phIn.value = ''; if (!f) return;
+    try { const sm = await shrinkImage(f, 600, 0.8); p.image_url = await api.productPhoto(p.id, sm); drawPh(); toast('写真を登録しました', 'ok'); } catch (e) { toast(errMsg(e), 'err'); }
+  });
+  drawPh();
   const msg = h('p', { class: 'form-err', role: 'alert' });
   const ok = h('button', { class: 'btn big', onclick: async () => {
     msg.textContent = ''; if (!name.value.trim()) { msg.textContent = '商品名を入れてください'; return; }
@@ -699,7 +708,7 @@ function editProductModal(p, done) {
     try { await api.saveProduct(p.id, { name: name.value.trim(), category: cat.value.trim(), is_active: active }); m.close(); toast('保存しました', 'ok'); done(); }
     catch (e) { msg.textContent = /duplicate|unique/i.test(errMsg(e)) ? '同じ名前の商品がすでにあります' : errMsg(e); ok.disabled = false; }
   } }, '保存する');
-  const m = modal([h('h3', {}, '商品を編集'), field('商品名', name), field('カテゴリ', cat),
+  const m = modal([h('h3', {}, '商品を編集'), field('写真（レジのタイルに出ます）', h('div', {}, ph, phIn)), field('商品名', name), field('カテゴリ', cat),
     field('販売状態', chips([{ id: 'on', label: '販売中' }, { id: 'off', label: '販売終了' }], active ? 'on' : 'off', id => { active = id === 'on'; }), '販売終了にしても、過去の売上・在庫の記録は残ります。'), msg, ok]);
 }
 
@@ -903,6 +912,159 @@ async function saleView(channel, liveId) {
     isLive ? h('a', { class: 'hint', href: '#/live?id=' + liveId }, '商品を選ばず金額だけ記録するときは、ライブの「収入を追加」から') : h('a', { class: 'hint', href: '#/in?plain=1' }, '商品を選ばず金額だけ記録する'),
     msg, submit));
   redraw();
+}
+
+
+// ---------- レジ（会場でその場で会計を打つ） ----------
+const REG_COLORS = ['#e8453c', '#f08a24', '#e6b422', '#4caf50', '#1fa3a3', '#2f80ed', '#7e57c2', '#d6458f'];
+const REG_HOLD = id => 'bq_reg_hold_' + id;
+const REG_Q = 'bq_reg_queue';
+const regLoad = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch { return d; } };
+const regSave = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 保存できない端末は、その場の画面だけで動かす */ } };
+// 送れずに残っている会計をまとめて送る（つながったとき・レジを開いたとき）
+async function regFlush() {
+  const q = regLoad(REG_Q, []); if (!q.length) return 0;
+  const left = []; let sent = 0;
+  for (const it of q) {
+    try {
+      await api.airImport(it.imp);
+      await api.basketMeta(it.meta);
+      sent++;
+    } catch (e) {
+      if (/取り込み済み/.test(errMsg(e))) { try { await api.basketMeta(it.meta); } catch (_) { /* 次回に */ } sent++; } else left.push(it);
+    }
+  }
+  regSave(REG_Q, left); return sent;
+}
+async function registerView(liveId) {
+  const my = ++renderId;
+  const body = h('div', {}, loading());
+  $app.replaceChildren(shell('🛍 レジ', body, '#/live?id=' + liveId));
+  let products, live, rank;
+  try {
+    [products, live, rank] = await Promise.all([api.products(), api.lives().then(ls => ls.find(x => x.id === liveId)), api.salesRank().catch(() => new Map())]);
+    if (!live) throw new ApiError('ライブが見つかりません');
+  } catch (e) { if (my === renderId) body.replaceChildren(errorBox(e, () => registerView(liveId))); return; }
+  if (my !== renderId) return;
+  if (live.status === 'confirmed') { body.replaceChildren(h('p', { class: 'empty' }, 'このライブは確定済みです。レジは使えません。')); return; }
+  products = products.filter(p => p.is_active && p.variants.some(v => v.is_active));
+  // おすすめ順：よく売れた順 → 名前順
+  const sold = p => rank.get(normName(p.name)) || 0;
+  products.sort((a, b) => sold(b) - sold(a) || a.name.localeCompare(b.name, 'ja'));
+  const cats = [...new Set(products.map(p => p.category || ''))].sort((a, b) => products.filter(p => (p.category || '') === b).reduce((t, p) => t + sold(p), 0) - products.filter(p => (p.category || '') === a).reduce((t, p) => t + sold(p), 0) || a.localeCompare(b, 'ja'));
+  const colorOf = c => c === '' ? '#6b7280' : REG_COLORS[[...cats].filter(Boolean).indexOf(c) % REG_COLORS.length];
+  const date = String(live.live_date).slice(0, 10);
+  let cart = regLoad(REG_HOLD(liveId) + '_cart', []); // {vid, name, label, price, qty, stock, p, v}
+  let holds = regLoad(REG_HOLD(liveId), []);
+  const byV = new Map(); for (const p of products) for (const v of p.variants) byV.set(v.id, { p, v });
+  cart = cart.filter(l => l.custom || byV.has(l.vid)).map(l => l.custom ? l : { ...l, p: byV.get(l.vid).p, v: byV.get(l.vid).v });
+  const persist = () => regSave(REG_HOLD(liveId) + '_cart', cart.map(l => ({ vid: l.vid, custom: l.custom, name: l.name, label: l.label, price: l.price, qty: l.qty })));
+  let tab = 'tile'; let cat = ''; let search = '';
+  const grid = h('div', { class: 'rg-grid' }); const bar = h('div', { class: 'rg-bar' }); const top = h('div', {}); const pend = h('div', {});
+  const total = () => cart.reduce((t, l) => t + l.qty * l.price, 0); const count = () => cart.reduce((t, l) => t + l.qty, 0);
+  const addVar = (p, v) => {
+    const ex = cart.find(l => l.vid === v.id);
+    if (ex) ex.qty += 1; else cart.push({ vid: v.id, name: p.name, label: vLabel(v), price: v.price == null ? 0 : v.price, qty: 1, p, v });
+    persist(); drawBar();
+  };
+  const pickVar = p => {
+    const vs = p.variants.filter(v => v.is_active);
+    if (vs.length === 1) { addVar(p, vs[0]); return; }
+    const m = modal([h('h3', {}, p.name), h('div', { class: 'rg-vars' }, vs.map(v => {
+      const inCart = (cart.find(l => l.vid === v.id) || {}).qty || 0;
+      return h('button', { type: 'button', class: 'rg-var', onclick: () => { addVar(p, v); drawGrid(); flash(v); } },
+        h('span', {}, vLabel(v)), h('span', { class: 'muted' }, `在庫${v.stock}　${yen(v.price || 0)}`), inCart ? h('b', { class: 'rg-n' }, '×' + inCart) : null);
+    })), h('button', { class: 'btn big in', style: 'width:100%', onclick: () => m.close() }, '閉じる')]);
+    const flash = v => { /* 追加の手応えはバー側の合計で見せる */ };
+  };
+  const tile = p => {
+    const n = cart.filter(l => l.p && l.p.id === p.id).reduce((t, l) => t + l.qty, 0);
+    const el = h('button', { type: 'button', class: 'rg-tile' + (p.image_url ? ' img' : ''), style: p.image_url ? '' : 'background:' + colorOf(p.category || ''), onclick: () => { pickVar(p); } },
+      p.image_url ? h('img', { src: String(p.image_url).split('?')[0], alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null,
+      h('span', { class: 'rg-name' }, p.name), n ? h('b', { class: 'rg-badge' }, n) : null);
+    const im = el.querySelector('img'); if (im) im.addEventListener('error', () => { im.remove(); el.classList.remove('img'); el.style.background = colorOf(p.category || ''); });
+    el.style.setProperty('--c', colorOf(p.category || ''));
+    return el;
+  };
+  const drawGrid = () => {
+    let rows = products;
+    if (tab === 'search') { const t = normName(search); rows = t ? products.filter(p => normName(p.name).includes(t) || normName(p.category || '').includes(t)) : products; }
+    else if (cat !== '') rows = products.filter(p => (p.category || '') === cat);
+    grid.replaceChildren(...(rows.length ? rows.map(tile) : [h('p', { class: 'empty', style: 'grid-column:1/-1' }, '該当する商品がありません。')]));
+  };
+  const customModal = () => {
+    const nm = h('input', { type: 'text', placeholder: '例: ステッカー（名前なし）', autocomplete: 'off' }); const pr = intField(null, '金額'); const msg = h('p', { class: 'form-err' });
+    const m = modal([h('h3', {}, 'カスタム商品'), h('p', { class: 'muted' }, '商品にない物を、名前と金額だけで売ります。在庫は動きません。'), field('名前', nm), field('金額', pr), msg,
+      h('button', { class: 'btn big in', onclick: () => { if (!nm.value.trim()) { msg.textContent = '名前を入れてください'; return; } if (numOrNull(pr) == null) { msg.textContent = '金額を入れてください'; return; }
+        cart.push({ custom: true, name: nm.value.trim(), label: '', price: numOrNull(pr), qty: 1 }); persist(); m.close(); drawBar(); } }, 'カートに入れる')]);
+  };
+  const drawTop = () => {
+    const tabs = h('div', { class: 'rg-tabs' }, [['tile', '▦ タイル'], ['search', '🔍 検索']].map(([k, l]) => h('button', { type: 'button', class: 'rg-tab' + (tab === k ? ' on' : ''), onclick: () => { tab = k; drawTop(); drawGrid(); } }, l)),
+      h('button', { type: 'button', class: 'rg-tab', onclick: customModal }, '✎ カスタム商品'));
+    const sub = tab === 'search'
+      ? (() => { const i = h('input', { type: 'text', placeholder: '商品名で探す', autocomplete: 'off', value: search }); i.addEventListener('input', () => { search = i.value; drawGrid(); }); setTimeout(() => i.focus(), 50); return h('div', { style: 'margin:8px 0' }, i); })()
+      : h('div', { class: 'rg-cats' }, [h('button', { type: 'button', class: 'rg-cat' + (cat === '' ? ' on' : ''), onclick: () => { cat = ''; drawTop(); drawGrid(); } }, 'すべて'),
+        ...cats.filter(Boolean).map(c => h('button', { type: 'button', class: 'rg-cat' + (cat === c ? ' on' : ''), style: `--c:${colorOf(c)}`, onclick: () => { cat = c; drawTop(); drawGrid(); } }, c))]);
+    top.replaceChildren(tabs, sub);
+  };
+  const drawPend = () => {
+    const q = regLoad(REG_Q, []);
+    pend.replaceChildren(...[q.length ? h('div', { class: 'note' }, `📡 未送信の会計が ${q.length}件あります。電波がつながると自動で送ります。`, h('button', { type: 'button', class: 'btn small ghost', style: 'margin-left:8px', onclick: async () => { const n = await regFlush(); toast(n ? n + '件を送りました' : 'まだ送れませんでした', n ? 'ok' : 'err'); drawPend(); } }, '今送る')) : null,
+      holds.length ? h('div', { class: 'rg-holds' }, h('span', { class: 'lsub' }, '⏸ 一時保存'), ...holds.map((hd, i) => h('button', { type: 'button', class: 'chip', onclick: () => {
+        if (cart.length) { toast('いまのカートを会計するか、一時保存してから開いてください', 'err'); return; }
+        cart = hd.map(l => l.custom ? l : (byV.has(l.vid) ? { ...l, p: byV.get(l.vid).p, v: byV.get(l.vid).v } : null)).filter(Boolean); holds.splice(i, 1); regSave(REG_HOLD(liveId), holds); persist(); drawBar(); drawGrid(); drawPend(); } },
+        h('span', {}, `${hd.reduce((t, l) => t + l.qty, 0)}点 ${yen(hd.reduce((t, l) => t + l.qty * l.price, 0))}`)))) : null].filter(Boolean));
+  };
+  const drawBar = () => {
+    bar.replaceChildren(
+      h('button', { type: 'button', class: 'rg-hold', disabled: cart.length ? null : true, onclick: () => { holds.push(cart.map(l => ({ vid: l.vid, custom: l.custom, name: l.name, label: l.label, price: l.price, qty: l.qty }))); regSave(REG_HOLD(liveId), holds); cart = []; persist(); drawBar(); drawGrid(); drawPend(); toast('一時保存しました', 'ok'); } }, '一時保存'),
+      h('button', { type: 'button', class: 'rg-go', disabled: cart.length ? null : true, onclick: checkout }, `${count()}点 ${yen(total())}　会計へ ›`));
+    drawGridBadges();
+  };
+  const drawGridBadges = () => { if (tab === 'tile' || tab === 'search') drawGrid(); };
+  const checkout = () => {
+    if (!cart.length) return;
+    let pay = 'cash'; let given = ''; const msg = h('p', { class: 'form-err', role: 'alert' });
+    const list = h('div', {}); const payBox = h('div', {}); const cashBox = h('div', {}); const sum = h('div', { class: 'rg-sum' });
+    const upCash = () => { const t = total(); const g = given === '' ? null : Number(given); cashBox.replaceChildren(...(pay === 'cash' ? [
+      h('div', { class: 'lsub' }, '預かった額'), (() => { const i = intField(given, 'ちょうどなら空のまま'); i.addEventListener('input', () => { given = i.value.replace(/[^0-9]/g, ''); upCash2(); }); return i; })(),
+      h('div', { class: 'chips', style: 'margin:6px 0' }, [t, 1000, 5000, 10000].filter((x, i, a) => a.indexOf(x) === i && x >= (x === t ? 0 : t)).map(x => h('button', { type: 'button', class: 'chip', onclick: () => { given = String(x); upCash(); } }, x === t ? 'ちょうど' : yen(x)))),
+      h('div', { class: 'rg-change' }, g == null ? '' : g >= t ? `お釣り ${yen(g - t)}` : `あと ${yen(t - g)} 足りません`)] : [h('p', { class: 'hint' }, 'PayPayで送金されたのを確認してから、「会計する」を押してください。')])); };
+    const upCash2 = () => { const t = total(); const g = given === '' ? null : Number(given); const el = cashBox.querySelector('.rg-change'); if (el) el.textContent = g == null ? '' : g >= t ? `お釣り ${yen(g - t)}` : `あと ${yen(t - g)} 足りません`; };
+    const drawList = () => { list.replaceChildren(...cart.map((l, i) => h('div', { class: 'rg-line' },
+      h('div', { class: 'rg-lname' }, h('div', {}, l.name), l.label ? h('div', { class: 'lsub' }, l.label) : null),
+      h('div', { class: 'stepper' }, h('button', { type: 'button', class: 'chip', 'aria-label': '減らす', onclick: () => { l.qty -= 1; if (l.qty < 1) cart.splice(i, 1); persist(); if (!cart.length) { m.close(); drawBar(); return; } drawList(); drawBar(); } }, '−'), h('b', {}, l.qty),
+        h('button', { type: 'button', class: 'chip', 'aria-label': '増やす', onclick: () => { l.qty += 1; persist(); drawList(); drawBar(); } }, '＋')),
+      h('div', { class: 'rg-lprice' }, yen(l.qty * l.price))))); sum.textContent = `${count()}点　合計 ${yen(total())}`; upCash(); };
+    const drawPay = () => payBox.replaceChildren(chips([{ id: 'cash', label: '💴 現金' }, { id: 'paypay', label: '📱 PayPay' }], pay, id => { pay = id; drawPay(); upCash(); }));
+    const ok = h('button', { class: 'btn big in', style: 'width:100%', onclick: async () => {
+      msg.textContent = '';
+      const t = total(); const g = pay === 'cash' ? (given === '' ? t : Number(given)) : t;
+      if (pay === 'cash' && g < t) { msg.textContent = '預かった額が足りません'; return; }
+      if (!state.by) { await pickBy(true); if (!state.by) return; }
+      ok.disabled = true;
+      const now = new Date(); const p2 = n => String(n).padStart(2, '0');
+      const txn = '9000' + date.replaceAll('-', '') + p2(now.getHours()) + p2(now.getMinutes()) + p2(now.getSeconds()) + 'R' + String(Math.floor(Math.random() * 900) + 100);
+      const lines = cart.map(l => ({ category: l.p ? (l.p.category || '') : '', menu: l.name, type1: l.v ? (l.v.color || '') : '', type2: l.v ? (l.v.size || '') : '', qty: l.qty, price: l.price, variant_id: l.vid || null }));
+      const imp = { file_name: 'レジ', hash: 'reg-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()), month: date.slice(0, 7) + '-01', baskets: [{ sale_date: date, txn_no: txn, staff: state.by, item_count: String(count()), total: String(t), lines }], map: [], by: state.by };
+      const meta = { date, txn, pay, received: pay === 'cash' ? g : t, live: liveId, by: state.by };
+      const done = (queuedFlag) => { cart = []; persist(); m.close(); drawBar(); drawGrid(); getFx(`+${yen(t)}`, queuedFlag ? '保存（あとで送信）' : 'MONEY GET!'); if (pay === 'cash' && g > t) toast(`お釣り ${yen(g - t)}`, 'ok'); drawPend(); };
+      try { await api.airImport(imp); try { await api.basketMeta(meta); } catch (_) { const q = regLoad(REG_Q, []); q.push({ imp: { ...imp, hash: imp.hash }, meta }); regSave(REG_Q, q); } done(false); }
+      catch (e) {
+        if (e instanceof ApiError && e.code === 'net' || /通信|fetch|network/i.test(errMsg(e))) { const q = regLoad(REG_Q, []); q.push({ imp, meta }); regSave(REG_Q, q); done(true); }
+        else { msg.textContent = errMsg(e); ok.disabled = false; }
+      }
+    } }, '会計する');
+    const m = modal([h('h3', {}, '会計'), list, sum, payBox, cashBox, msg, ok, h('button', { class: 'btn ghost', style: 'width:100%;margin-top:6px', onclick: () => m.close() }, '戻る')]);
+    drawList(); drawPay();
+  };
+  const undo = h('button', { type: 'button', class: 'btn small ghost', onclick: () => { location.hash = '#/live?id=' + liveId; } }, '直前の会計を直す・消す →ライブ詳細へ');
+  const head = h('div', { class: 'lsub', style: 'margin:2px 4px 6px' }, `${live.event_name}（${dshow(live.live_date)}）の物販`);
+  body.replaceChildren(head, pend, top, grid, h('div', { style: 'text-align:center;margin:14px 0 80px' }, undo));
+  document.body.appendChild(bar); const off = () => { bar.remove(); window.removeEventListener('hashchange', off); }; window.addEventListener('hashchange', off);
+  drawTop(); drawGrid(); drawBar(); drawPend();
+  window.addEventListener('online', async () => { const n = await regFlush(); if (n) { toast(n + '件の会計を送りました', 'ok'); drawPend(); } }, { once: true });
+  regFlush().then(n => { if (n) { toast(n + '件の会計を送りました', 'ok'); drawPend(); } }).catch(() => {});
 }
 
 // ---------- ライブ ----------
@@ -2627,6 +2789,7 @@ async function liveView(id) {
       const bx = h('div', {});
       const card = h('section', { class: 'card' }, h('div', { class: 'cap' }, '🧾 物販の会計（足す・直す・消す）'),
         h('p', { class: 'hint' }, 'レジに入れ忘れた分を足したり、数・金額を直したり、まちがった会計を消したりできます。売上・在庫・STS取り分にも反映されます。'), bx,
+        h('button', { class: 'btn big in', style: 'width:100%;margin-top:8px', onclick: () => { location.hash = '#/register?id=' + l.id; } }, '🛍 レジを開く'),
         h('button', { class: 'btn', style: 'width:100%;margin-top:8px', onclick: () => basketModal(l, null, [], reload) }, '＋ 会計を追加（入れ忘れ）'));
       (async () => {
         try {
@@ -2636,7 +2799,7 @@ async function liveView(id) {
             const bl = ls.filter(x => x.basket_id === b.id);
             const txt = bl.map(x => x.menu + ([x.type1, x.type2].filter(Boolean).length ? ' ' + [x.type1, x.type2].filter(Boolean).join('/') : '') + ' ×' + x.qty).join('、');
             return h('div', { class: 'lrow', style: 'align-items:flex-start;gap:8px' },
-              h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'lsub' }, (b.txn_stamp ? String(b.txn_stamp).slice(11, 16) + ' ・ ' : '') + yen(b.total)), h('div', { style: 'overflow-wrap:anywhere' }, txt || '(品目の記録なし)')),
+              h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'lsub' }, (b.txn_stamp ? String(b.txn_stamp).slice(11, 16) + ' ・ ' : '') + yen(b.total) + (b.pay_method ? ' ・ ' + (b.pay_method === 'paypay' ? 'PayPay' : '現金') : '')), h('div', { style: 'overflow-wrap:anywhere' }, txt || '(品目の記録なし)')),
               h('button', { class: 'btn small ghost', onclick: () => basketModal(l, b, bl, reload) }, '✏️ 直す'));
           }) : [h('p', { class: 'empty' }, 'このライブにひも付いた会計は、まだありません。')]));
         } catch (e) { bx.replaceChildren(h('p', { class: 'form-err' }, errMsg(e))); }
@@ -3597,6 +3760,7 @@ async function route() {
   if (path === '/songs') return songsView();
   if (path === '/live') return liveView(q.get('id'));
   if (path === '/live-sale') return saleView('live', q.get('id'));
+  if (path === '/register') return registerView(q.get('id'));
   if (path === '/merch') return merchView();
   if (path === '/product') return productView(q.get('id'));
   return homeView();

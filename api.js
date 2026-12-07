@@ -215,12 +215,33 @@ const real = {
     : rest('rpc/app_merch_sale', { method: 'POST', body: { p_channel: o.channel, p_date: o.date, p_lines: o.lines, p_received: o.received, p_memo: o.memo || null, p_customer: o.customer || null, p_by: o.by } }),
   // ---- Airレジ ----
   async airMap() { const r = await rest('air_item_map?select=menu_norm,type1_norm,type2_norm,variant_id'); return r; },
-  airBaskets: () => rest('air_baskets?select=id,sale_date,txn_no,txn_stamp,total,item_count,live_id,date_mismatch,staff_name&order=sale_date.desc,txn_no.desc&limit=2000'),
+  airBaskets: () => rest('air_baskets?select=id,sale_date,txn_no,txn_stamp,total,item_count,live_id,date_mismatch,staff_name,pay_method,received&order=sale_date.desc,txn_no.desc&limit=2000'),
   airImports: () => rest('air_imports?select=file_name,target_month,baskets_new,imported_at&order=imported_at.desc&limit=12'),
   airImport: o => rest('rpc/app_air_import', { method: 'POST', body: { p_file_name: o.file_name, p_hash: o.hash, p_month: o.month, p_baskets: o.baskets, p_map: o.map, p_by: o.by } }),
   airLinkOvernight: (live, by) => rest('rpc/app_air_link_overnight', { method: 'POST', body: { p_live: live, p_by: by } }),
   liveMerchSale: o => rest('rpc/app_live_merch_sale', { method: 'POST', body: { p_live: o.live, p_date: o.date, p_lines: o.lines, p_received: o.received, p_memo: o.memo || null, p_by: o.by } }),
   airLink: (date, live, by) => rest('rpc/app_air_link', { method: 'POST', body: { p_date: date, p_live: live || null, p_by: by } }),
+  // 商品の写真（1商品1枚）。公開バケット product-images に置き、products.image_url にURLを入れる
+  async productPhoto(pid, file) {
+    const s = await freshSession();
+    const path = `${pid}/${crypto.randomUUID()}.jpg`;
+    let r;
+    try { r = await fetch(`${C.url}/storage/v1/object/product-images/${path}`, { method: 'POST', headers: { apikey: C.key, Authorization: `Bearer ${s.access}`, 'Content-Type': file.type || 'image/jpeg', 'x-upsert': 'false' }, body: file }); }
+    catch { throw new ApiError('通信できません。電波のある場所でもう一度お試しください。', 'net'); }
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new ApiError(j.message || '写真を保存できませんでした', 'api'); }
+    const url = `${C.url}/storage/v1/object/public/product-images/${path}`;
+    await rest(`products?id=eq.${pid}`, { method: 'PATCH', prefer: 'return=minimal', body: { image_url: url } });
+    return url;
+  },
+  clearProductPhoto: pid => rest(`products?id=eq.${pid}`, { method: 'PATCH', prefer: 'return=minimal', body: { image_url: null } }),
+  // レジの会計に、支払い方法・預かった額を残し、ライブにひも付ける
+  basketMeta: o => rest('rpc/app_basket_meta', { method: 'POST', body: { p_date: o.date, p_txn: o.txn, p_pay: o.pay, p_received: o.received == null ? null : o.received, p_live: o.live || null, p_by: o.by } }),
+  // 売れ筋（商品名ごとの販売数）。レジのタイルをおすすめ順に並べるのに使う
+  async salesRank() {
+    const r = await rest('air_lines?select=menu_name,qty&limit=20000');
+    const m = new Map(); for (const x of r || []) { const k = normName(x.menu_name || ''); m.set(k, (m.get(k) || 0) + (Number(x.qty) || 0)); }
+    return m;
+  },
   // 会計1件だけをライブにひも付ける（手入力の会計用。同じ日の他の会計は動かさない）
   airBasketLink: (date, txn, live, by) => rest('air_baskets?sale_date=eq.' + encodeURIComponent(date) + '&txn_no=eq.' + encodeURIComponent(txn), { method: 'PATCH', prefer: 'return=minimal', body: { live_id: live || null, linked_at: live ? new Date().toISOString() : null, linked_by: live ? by : null } }),
   async airBasketLines(ids) {
@@ -656,6 +677,10 @@ const SG = [{ id: 's1', title: 'ウィズ', kind: 'original', artist: null, alia
       AI.unshift({ file_name: o.file_name, target_month: o.month, baskets_new: nw, hash: o.hash, imported_at: new Date().toISOString() });
       return { new: nw, skipped, lines: 0, stock_lines: stock, linked };
     },
+    async productPhoto(pid, file) { await wait(); const url = URL.createObjectURL(file); const p = PR.find(x => x.p.id === pid); if (p) p.p.image_url = url; return url; },
+    async clearProductPhoto(pid) { await wait(); const p = PR.find(x => x.p.id === pid); if (p) p.p.image_url = null; },
+    async basketMeta(o) { await wait(); for (const b of AB) if (b.sale_date === o.date && b.txn_no === o.txn) { b.pay_method = o.pay; b.received = o.received; if (o.live) b.live_id = o.live; } },
+    async salesRank() { await wait(); return new Map([[normName('KEEP IT!! T'), 12]]); },
     async airBasketLink(date, txn, live) { await wait(); for (const b of AB) if (b.sale_date === date && b.txn_no === txn) b.live_id = live || null; },
     async airBasketLines(ids) { await wait(); return AB.filter(b => (ids || []).includes(b.id)).flatMap(b => (b.lines || []).map(l => ({ basket_id: b.id, category: l.category || '', menu: l.menu, type1: l.type1 || '', type2: l.type2 || '', price: l.price, qty: l.qty, variant_id: l.variant_id || '' }))); },
     async airBasketEdit(o) {
