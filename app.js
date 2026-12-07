@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=112';
-import * as R from './rules.js?v=112';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=113';
+import * as R from './rules.js?v=113';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=112';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=113';
 // X有料会員（長文OK）かどうか。端末ごとの設定で、初期は有料会員（文字数を気にしない）
 try { R.setXPremium(localStorage.getItem('bq_x_premium') !== '0'); } catch (e) { /* 保存できなくても動く */ }
 
@@ -222,7 +222,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-112'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-113'),
   ]);
 }
 
@@ -1404,10 +1404,72 @@ async function liveModal(live, done) {
 
 // ---- ライブ登録・編集ページ(旧マネージャーの「ライブを登録」に近い、1ページ+SNS文章プレビュー)
 /** 主催者から届いたメール／LINEの告知文から、日付・会場・料金・出演者などを読み取る（AIは使わない）。 */
+// 【日にち】【会場】【出演】【チケット】のように、見出しで区切られた連絡文を読み取る
+function parseOrganizerSections(lines, out) {
+  const nf = (x) => String(x || '').normalize('NFKC');
+  const KIND = [[/^(?:公演名|イベント名|タイトル|企画名)$/, 'name'], [/^(?:日にち|日時|日程|開催日|日付|DATE)$/i, 'date'], [/^(?:会場|場所|会場名|VENUE|PLACE)$/i, 'venue'], [/^(?:出演者?|出演バンド|LINE\s*UP|LINEUP|ACT)$/i, 'acts'], [/^(?:チケット(?:代|料金)?|料金|TICKET|TICKETS?)$/i, 'ticket'], [/^(?:時間|TIME|開場|開演)$/i, 'time'], [/^(?:備考|注意事項?|注意|その他|NOTE|NOTES|お問い合わせ|問い合わせ)$/i, 'note']];
+  const headOf = (ln) => { const m = /^\s*[【\[［]\s*([^】\]］]{1,12}?)\s*[】\]］]\s*(.*)$/.exec(nf(ln)); if (!m) return null; const k = KIND.find(([re]) => re.test(m[1].trim())); return k ? { kind: k[1], rest: m[2].trim() } : null; };
+  const heads = lines.filter((ln) => headOf(ln)).length;
+  if (heads < 2) return null;
+  const secs = {}; let cur = 'pre'; secs.pre = [];
+  for (const ln of lines) { const hd = headOf(ln); if (hd) { cur = hd.kind; (secs[cur] = secs[cur] || []); if (hd.rest) secs[cur].push(hd.rest); } else (secs[cur] = secs[cur] || []).push(ln); }
+  const amt = (x) => '¥' + Number(String(x).replace(/,/g, '')).toLocaleString('en-US');
+  const unwrap = (x) => { const m = /^[「『【\[](.*)[」』】\]]$/.exec(x.trim()); return m ? m[1].trim() : x.trim(); };
+  const isWrapped = (x) => /^[『「].+[』」]$/.test(x.trim());
+  const timeLine = (t) => /OPEN|START|開場|開演/i.test(t) && /\d{1,2}\s*[:：]\s*\d{2}/.test(t);
+  const doTime = (t) => { const tm = [...nf(t).matchAll(/(\d{1,2})[:：](\d{2})/g)].map((m) => m[1].padStart(2, '0') + ':' + m[2]); const T = nf(t); if (/OPEN|開場/i.test(T) && /START|開演/i.test(T)) { out.open = tm[0] || ''; out.start = tm[1] || ''; } else if (tm.length >= 2) { out.open = tm[0]; out.start = tm[1]; } else if (tm.length === 1) { if (/START|開演/i.test(T)) out.start = tm[0]; else out.open = tm[0]; } };
+  // 公演名
+  if (secs.name && secs.name[0]) out.name = unwrap(secs.name[0]);
+  // 日付
+  for (const ln of (secs.date || [])) {
+    const t = nf(ln); let m = /(20\d\d)\s*[\/.\-年]\s*(\d{1,2})\s*[\/.\-月]\s*(\d{1,2})/.exec(t);
+    if (m) { out.date = m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0'); break; }
+    m = /(\d{1,2})\s*[\/月]\s*(\d{1,2})/.exec(t);
+    if (m) { const now = new Date(); let y = now.getFullYear(); if (new Date(y, +m[1] - 1, +m[2]) < new Date(now.getTime() - 86400000)) y++; out.date = y + '-' + m[1].padStart(2, '0') + '-' + m[2].padStart(2, '0'); break; }
+  }
+  for (const ln of (secs.date || [])) if (timeLine(ln)) doTime(ln);
+  // 会場（『…』で囲まれた行は公演名）
+  for (const ln of (secs.venue || [])) {
+    if (isWrapped(ln)) { if (!out.name) out.name = unwrap(ln); else out.rest.push(ln); continue; }
+    if (timeLine(ln)) { doTime(ln); continue; }
+    if (!out.venue) { const mm = /[（(]\s*(\d+)\s*会場\s*[）)]/.exec(nf(ln)); out.venue = ln.replace(/\s*[（(]\s*\d+\s*会場\s*[）)]\s*$/, '').trim(); if (mm) out.rest.push('※' + mm[1] + '会場での開催です'); } else out.rest.push(ln);
+  }
+  // 出演者（途中のOPEN/START行は時間として読む。『…』で囲まれた行は公演名）
+  for (const ln of (secs.acts || [])) {
+    const t = nf(ln);
+    if (timeLine(ln)) { doTime(ln); continue; }
+    if (isWrapped(ln) && !out.name) { out.name = unwrap(ln); continue; }
+    if (/^(and\s*more|ほか|他|etc\.?)\.*$/i.test(t)) { out.performers.push('ほか'); continue; }
+    if (/https?:\/\//i.test(t) || /^[※*＊]/.test(ln) || t.length > 50) { out.rest.push(ln); continue; }
+    out.performers.push(ln.replace(/^[\p{Extended_Pictographic}️‍\s■□◆◇●○▼▽▶▷★☆・\-*]+/u, '').trim());
+  }
+  // 時間
+  for (const ln of (secs.time || [])) if (timeLine(ln)) doTime(ln);
+  for (const ln of (secs.pre || [])) if (timeLine(ln) && !out.open && !out.start) doTime(ln);
+  // チケット：前売/当日は ADV/DOOR、ほかは「ラベル ¥金額」、ドリンクは別欄
+  const items = []; let adv = '', door = '';
+  for (const ln of (secs.ticket || [])) {
+    const t = nf(ln).replace(/^[\s・\-*]+/, '').trim(); if (!t) continue;
+    if (timeLine(ln)) { doTime(ln); continue; }
+    if (/ドリンク|1D\b|drink/i.test(t)) { const dm = /[¥￥]\s*([\d,]{3,5})|([\d,]{3,5})\s*円/.exec(t); out.drink = dm ? '+1D ' + amt(dm[1] || dm[2]) : '+1D'; continue; }
+    const a = /^(?:ADV|前売り?)\s*[:：\/]?\s*[¥￥]?\s*([\d,]{3,6})/i.exec(t), d = /^(?:DOOR|当日)\s*[:：\/]?\s*[¥￥]?\s*([\d,]{3,6})/i.exec(t);
+    if (a || d) { if (a) adv = 'ADV ' + amt(a[1]); if (d) door = 'DOOR ' + amt(d[1]); const d2 = /(?:DOOR|当日)\s*[:：\/]?\s*[¥￥]?\s*([\d,]{3,6})/i.exec(t); if (a && d2 && !door) door = 'DOOR ' + amt(d2[1]); continue; }
+    const m = /^(.*?)[\s:：]*(?:[¥￥]\s*([\d,]{3,6})|([\d,]{3,6})\s*円|(無料|FREE))(.*)$/i.exec(t);
+    if (m) { const label = m[1].trim(); const price = m[4] ? '無料' : amt(m[2] || m[3]); const tail = m[5].replace(/^[\s（(]+|[\s）)]+$/g, '').trim(); items.push((label ? label + ' ' : '') + price + (tail ? '（' + tail + '）' : '')); continue; }
+    out.rest.push(ln);
+  }
+  const all = [adv, door, ...items].filter(Boolean); if (all.length) out.price = all.join(' / ');
+  // 見出しの前に書かれた文章（挨拶など）は備考へ
+  for (const ln of (secs.pre || [])) { if (timeLine(ln)) continue; if (!out.name && isWrapped(ln)) { out.name = unwrap(ln); continue; } if (/^(お世話|お疲れ|こんにちは|いつも|拝啓)/.test(ln) || ln.length > 40) continue; if (!out.name && ln.length <= 60) out.name = unwrap(ln); }
+  for (const ln of (secs.note || [])) out.rest.push(ln);
+  return out;
+}
+
 function parseOrganizerMail(raw) {
   const nf = (s) => String(s || '').normalize('NFKC');
   const lines = String(raw || '').replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean);
   const out = { name: '', date: '', open: '', start: '', end: '', venue: '', price: '', drink: '', performers: [], rest: [] };
+  { const sec = parseOrganizerSections(lines, out); if (sec) return sec; }
   const used = new Set();
   const strip = (s) => s.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s■□◆◇●○▼▽▶▷★☆※・\-*]+/u, '').trim();
   const val = (s) => strip(s).replace(/^(日時|日程|日にち|開催日|DATE|会場|場所|会場名|VENUE|PLACE|チケット(?:代|料金)?|チケ代|料金|TICKET|時間|TIME)\s*[:：]?\s*/i, '').trim();
@@ -1452,7 +1514,8 @@ function parseOrganizerMail(raw) {
   });
   // 公演名：日付より前の、ラベルのない最初の行
   const okName = (ln, i) => !used.has(i) && !/^(お世話|お疲れ|こんにちは|いつも|拝啓)/.test(ln) && !/\p{Extended_Pictographic}/u.test(ln.slice(0, 2)) && ln.length <= 60 && !/^(OPEN|START|ADV|DOOR|TICKET|出演|ACT)\b/i.test(nf(ln));
-  let nameIdx = lines.findIndex((ln, i) => (di < 0 || i < di) && okName(ln, i));
+  let nameIdx = lines.findIndex((ln, i) => okName(ln, i) && /^[『「].+[』」]$/.test(ln));
+  if (nameIdx < 0) nameIdx = lines.findIndex((ln, i) => (di < 0 || i < di) && okName(ln, i));
   // 日付の前に無い場合は、日付の次の行を公演名とみなす（出演者の並びとは別に、直後の1行だけ）
   if (nameIdx < 0 && di >= 0) nameIdx = lines.findIndex((ln, i) => i > di && okName(ln, i));
   if (nameIdx >= 0) { out.name = strip(lines[nameIdx]); { const mm = /^[「『【\[](.*)[」』】\]]$/.exec(out.name); if (mm) out.name = mm[1]; } used.add(nameIdx); }
