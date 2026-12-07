@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=114';
-import * as R from './rules.js?v=114';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=115';
+import * as R from './rules.js?v=115';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=114';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=115';
 // X有料会員（長文OK）かどうか。端末ごとの設定で、初期は有料会員（文字数を気にしない）
 try { R.setXPremium(localStorage.getItem('bq_x_premium') !== '0'); } catch (e) { /* 保存できなくても動く */ }
 
@@ -222,7 +222,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/07-114'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/07-115'),
   ]);
 }
 
@@ -2056,30 +2056,58 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
     const hx = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await bl.arrayBuffer()))).slice(0, 6).map(x => x.toString(16).padStart(2, '0')).join('');
     return { name: 'flyer-' + hx + (fl.mime === 'image/png' ? '.png' : '.jpg'), mime: fl.mime, b64 };
   };
+  const hashOf = s => { let x = 5381; for (const ch of String(s)) x = ((x << 5) + x + ch.codePointAt(0)) | 0; return (x >>> 0).toString(36); };
+  const wpLast = p => { const a2 = (p?.history || []).filter(x => x.id); return a2.length ? a2[a2.length - 1] : null; };
+  const wpHashOf = c => hashOf((c.title || '') + '\n' + (c.body || ''));
+  const wpSentHash = p => { const a2 = (p?.history || []).filter(x => x.hash); return a2.length ? a2[a2.length - 1].hash : ''; };
+  // 同じ日付のHPのページがすでにあるとき、「それを更新する」か「別のライブとして新しく作る」かを選ぶ
+  const pickCand = cands => new Promise(res => {
+    let done = false; const fin = v => { if (done) return; done = true; clearInterval(tm); m.close(); res(v); };
+    const root = h('div', {},
+      h('h3', {}, '同じ日付のページがあります'),
+      h('p', { class: 'muted' }, '公式サイトに、同じ日付のライブのページがすでにあります。同じライブなら、そのページを更新します（別のページは増えません）。'),
+      ...cands.map(x => h('div', { class: 'lrow', style: 'gap:8px;align-items:center' }, h('div', { style: 'min-width:0;flex:1;overflow-wrap:anywhere' }, x.title, h('div', { class: 'lsub' }, ({ publish: '公開中', draft: '下書き', future: '公開予約中', pending: '承認待ち', private: '非公開' })[x.status] || x.status)), h('button', { class: 'btn small', onclick: () => fin({ id: x.id, status: x.status }) }, 'これを更新'))),
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn ghost', onclick: () => fin(null) }, 'やめる'), h('button', { class: 'btn ghost', onclick: () => fin({ id: 0 }) }, '別のライブとして新しく作る')));
+    const m = modal([root]); const tm = setInterval(() => { if (!root.isConnected) fin(null); }, 400);
+  });
   const sendWp = async (c, p, publish, publishAt, silent) => {
     if (block) { toast(block, 'err'); return; }
     const ok = silent || await confirmBox(publishAt ? '公式サイトに予約公開しますか？' : publish ? '公式サイトに公開しますか？' : '公式サイトに下書きを送りますか？', (publishAt ? new Date(publishAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' に自動で公開されます。それまでは公式サイトに表示されません。' : publish ? '公開すると、すぐに公式サイトに表示されます。' : '下書きとして作成します(公開はされません)。同じタイトルの投稿があれば、その内容を更新します。') + '\nタイトル: ' + (c.title || ''), publishAt ? '予約する' : publish ? '公開する' : '下書きを送る');
     if (!ok) return;
+    const linked = Number((wpLast(p) || {}).id) || 0;
+    let wpId = linked, confirmNew = false, wasPub = false;
     try {
-      const pr = await api.wpPublish({ title: c.title, content: c.body, kind: 'live', probe: true });
-      if (pr.exists && pr.status === 'publish' && !(await confirmBox('すでに公開されています', '公式サイトに同じライブのページが公開中です。このまま送ると、公開中のページの内容が書き換わります(下書きにはなりません)。', '上書きする'))) return;
+      const pr = await api.wpPublish({ title: c.title, content: c.body, kind: 'live', probe: true, wpId: linked || undefined });
+      if (pr.exists) { wpId = Number(pr.id) || wpId; wasPub = pr.status === 'publish'; }
+      else if (pr.candidates && pr.candidates.length) { const ch = await pickCand(pr.candidates); if (!ch) return; if (ch.id) { wpId = Number(ch.id); wasPub = ch.status === 'publish'; } else { wpId = 0; confirmNew = true; } }
+      else wpId = 0;
+      if (pr.exists && wasPub && !linked && !publishAt && !(await confirmBox('すでに公開されています', '公式サイトに同じライブのページが公開中です。このまま送ると、公開中のページの内容が書き換わります(下書きにはなりません)。', '上書きする'))) return;
     } catch (e) { toast(errMsg(e), 'err'); return; }
     try {
+      // 公開中のページを、指定した日時に更新する（WordPressには「更新の予約」がないので、サーバーの予約で行う）
+      if (publishAt && wpId && wasPub) {
+        await api.snsSchedAdd({ dest: 'wordpress', run_at: new Date(publishAt).toISOString(), video_path: '', title: c.title, caption: c.body, opts: { wpId }, live_id: l.id, created_by: state.by || null });
+        const hist2 = [...(p?.history || []), { at: new Date().toISOString(), status: 'success', id: String(wpId), url: (wpLast(p) || {}).url || '', hash: wpHashOf(c), sched: new Date(publishAt).toISOString(), by: state.by || null }].slice(-30);
+        await api.saveLivePost(l.id, 'wordpress', { history: hist2 }, state.by);
+        toast('公式サイトのページを ' + new Date(publishAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' に更新するよう予約しました', 'ok'); reload(); return;
+      }
       const image = await flyerImage();
-      const j = await api.wpPublish({ title: c.title, content: c.body, publish, publishAt, kind: 'live', image });
-      const hist = [...(p?.history || []), { at: new Date().toISOString(), status: j.status === 'publish' ? 'success' : 'draft', url: j.url, id: j.id, by: state.by || null }].slice(-30);
+      const j = await api.wpPublish({ title: c.title, content: c.body, publish, publishAt, kind: 'live', image, wpId: wpId || undefined, confirmNew: confirmNew || undefined });
+      if (j.conflict) { toast(j.message || '同じ日付のページがあります', 'err'); return; }
+      const hist = [...(p?.history || []), { at: new Date().toISOString(), status: j.status === 'publish' ? 'success' : 'draft', url: j.url, id: j.id, hash: wpHashOf(c), by: state.by || null }].slice(-30);
       await api.saveLivePost(l.id, 'wordpress', { status: j.status === 'publish' ? 'success' : 'draft', history: hist }, state.by);
       toast(j.message, 'ok'); reload();
     } catch (e) { toast(errMsg(e), 'err'); }
   };
   const schedWp = (c, p) => {
     if (block) { toast(block, 'err'); return; }
+    const wpUpd = !!wpLast(p) && (p.history || []).filter(x => x.id && !x.sched).slice(-1).some(x => x.status === 'success');
     const d0 = new Date(Date.now() + 86400000); const pad = n => String(n).padStart(2, '0');
     const when = h('input', { type: 'datetime-local', value: relIn.value || (d0.getFullYear() + '-' + pad(d0.getMonth() + 1) + '-' + pad(d0.getDate()) + 'T19:00') });
     const m = modal([
-      h('h3', {}, '公式サイトに予約公開'),
-      h('p', { class: 'muted' }, '指定した日時に、WordPressが自動で公開します（このアプリを開いていなくても大丈夫です）。公開前は、WordPressの管理画面で日時の変更や取り消しができます。'),
-      field('公開する日時', when),
+      h('h3', {}, wpUpd ? '公式サイトのページを指定日時に更新' : '公式サイトに予約公開'),
+      h('p', { class: 'muted' }, wpUpd ? '指定した日時に、公開中のHPのページを、いまの内容で自動で更新します（URLとフライヤー画像はそのまま。このアプリを開いていなくても大丈夫です）。ACTの解禁などに使えます。' : '指定した日時に、WordPressが自動で公開します（このアプリを開いていなくても大丈夫です）。公開前は、WordPressの管理画面で日時の変更や取り消しができます。'),
+      field(wpUpd ? '更新する日時' : '公開する日時', when),
       h('div', { class: 'row' },
         h('button', { class: 'btn ghost', onclick: () => m.close() }, 'やめる'),
         h('button', { class: 'btn', onclick: async () => {
@@ -2407,6 +2435,27 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
       h('p', { class: 'lsub' }, 'X・TikTok・YouTubeは、このアプリからは日時の予約ができないため含まれません。'), msg,
       h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: () => m.close() }, 'やめる'), go)]);
   };
+  const WPST = { pending: '予約中', processing: '処理中', running: '処理中', failed: '失敗' };
+  const wpStatusEl = (p, c, conf) => {
+    const last = wpLast(p); const box = h('div', { style: 'margin:8px 0' });
+    const sentH = wpSentHash(p); const stale = !!last && !!sentH && sentH !== wpHashOf(c);
+    if (last) {
+      box.append(h('div', { class: 'lsub' }, '🔗 HPのページとつながっています ', last.url ? h('a', { href: last.url, target: '_blank', rel: 'noopener' }, '開く') : ''));
+      if (stale) box.append(h('div', { class: 'lsub', style: 'color:#c0392b' }, '⚠️ ライブの情報を変えたので、HPのページは古い内容です。'));
+      else if (!sentH) box.append(h('div', { class: 'lsub' }, 'ℹ️ このページは、最新の内容かどうか分かりません。情報を変えたら、下のボタンで更新してください。'));
+      if (!conf) box.append(h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:6px' },
+        h('button', { class: 'btn small' + (stale ? '' : ' ghost'), onclick: () => sendWp(c, p, true) }, '🔄 HPを最新の内容に更新'),
+        h('button', { class: 'btn small ghost', onclick: () => schedWp(c, p) }, '🕒 日時を決めて更新')));
+    }
+    const sb = h('div', {}); box.append(sb);
+    api.snsSchedList().then(rows => {
+      const mine = (rows || []).filter(r => r.dest === 'wordpress' && String(r.live_id) === String(l.id));
+      sb.replaceChildren(...mine.map(r => h('div', { class: 'lrow', style: 'gap:8px;align-items:center' },
+        h('div', { class: 'lsub', style: 'flex:1;min-width:0' }, '🕒 ' + new Date(r.run_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' にHPを更新予定（' + (WPST[r.status] || r.status) + '）' + (r.status === 'failed' && r.result ? ' ' + r.result : '')),
+        h('button', { class: 'btn small ghost', onclick: async () => { try { await api.snsSchedDel(r); reload(); } catch (e) { toast(errMsg(e), 'err'); } } }, r.status === 'failed' ? '消す' : '取り消す'))));
+    }).catch(() => {});
+    return box;
+  };
   const cards = ANN_DESTS.map(k => {
     const def = R.getDestination(k); const gen = R.generateContent(ml, k); const p = pm.get(k);
     const c = p && p.edited ? { ...gen, body: p.body ?? gen.body, hashtags: p.hashtags ?? gen.hashtags } : gen;
@@ -2429,6 +2478,7 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
       h('summary', {}, h('b', {}, def.name), ' ', h('i', { class: 'tag ' + (st === 'manualDone' ? 'ok' : st === 'skipped' ? 'dead' : 'mid') }, R.STATUS[st].label), p?.edited ? h('i', { class: 'tag' }, '編集済み') : null),
       k === 'youtube' || k === 'wordpress' || k === 'googleForm' ? h('div', { class: 'lsub' }, 'タイトル: ' + (c.title || '')) : null,
       xPrem, body, tags ? field('ハッシュタグ', tags) : null, tp ? tp.el : null,
+      k === 'wordpress' ? wpStatusEl(p, c, conf) : null,
       h('div', { class: 'lsub' }, chk.counters.map(x => `${x.label} ${x.value}/${x.max}`).join(' ・ ')),
       ...chk.issues.map(i => h('div', { class: 'lsub', style: i.level === 'error' ? 'color:#c0392b' : '' }, (i.level === 'error' ? '⚠️ ' : 'ℹ️ ') + i.msg)),
       h('div', { class: 'row', style: 'margin-top:8px;gap:8px;flex-wrap:wrap' },
