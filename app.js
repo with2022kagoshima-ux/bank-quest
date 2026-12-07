@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=118';
-import * as R from './rules.js?v=118';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=119';
+import * as R from './rules.js?v=119';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=118';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=119';
 // X有料会員（長文OK）かどうか。端末ごとの設定で、初期は有料会員（文字数を気にしない）
 try { R.setXPremium(localStorage.getItem('bq_x_premium') !== '0'); } catch (e) { /* 保存できなくても動く */ }
 
@@ -222,7 +222,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/07-118'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/07-119'),
   ]);
 }
 
@@ -962,26 +962,38 @@ async function registerView(liveId) {
   let tab = 'tile'; let cat = ''; let search = '';
   const grid = h('div', { class: 'rg-grid' }); const bar = h('div', { class: 'rg-bar' }); const top = h('div', {}); const pend = h('div', {});
   const total = () => cart.reduce((t, l) => t + l.qty * l.price, 0); const count = () => cart.reduce((t, l) => t + l.qty, 0);
-  const addVar = (p, v) => {
+  // 押した手応え：ふるえ（対応端末）・小さな音・画面のふくらみと「+1」
+  let actx = null;
+  const tick = () => { try { if (navigator.vibrate) navigator.vibrate(18); actx = actx || new (window.AudioContext || window.webkitAudioContext)(); const o = actx.createOscillator(), g = actx.createGain(); o.type = 'sine'; o.frequency.value = 880; g.gain.value = 0.06; o.connect(g); g.connect(actx.destination); o.start(); g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + 0.08); o.stop(actx.currentTime + 0.09); } catch (_) { /* 音が出せない端末は、画面の反応だけ */ } };
+  const pop = (el, txt) => { if (!el) return; el.classList.remove('rg-pulse'); void el.offsetWidth; el.classList.add('rg-pulse'); const f = h('span', { class: 'rg-plus' }, txt || '+1'); el.appendChild(f); setTimeout(() => f.remove(), 700); };
+  let popPid = null;
+  const stockOf = p => p.variants.filter(v => v.is_active).reduce((t, v) => t + (Number(v.stock) || 0), 0);
+  const addVar = (p, v, srcEl) => {
+    tick(); if (srcEl && srcEl.classList.contains('rg-tile')) popPid = p.id; else pop(srcEl);
+    if ((Number(v.stock) || 0) <= 0) toast(`${p.name} ${vLabel(v)} は在庫0です（売ると在庫がマイナスになります）`, 'err');
     const ex = cart.find(l => l.vid === v.id);
     if (ex) ex.qty += 1; else cart.push({ vid: v.id, name: p.name, label: vLabel(v), price: v.price == null ? 0 : v.price, qty: 1, p, v });
     persist(); drawBar();
   };
-  const pickVar = p => {
+  const pickVar = (p, srcEl) => {
     const vs = p.variants.filter(v => v.is_active);
-    if (vs.length === 1) { addVar(p, vs[0]); return; }
-    const m = modal([h('h3', {}, p.name), h('div', { class: 'rg-vars' }, vs.map(v => {
-      const inCart = (cart.find(l => l.vid === v.id) || {}).qty || 0;
-      return h('button', { type: 'button', class: 'rg-var', onclick: () => { addVar(p, v); drawGrid(); flash(v); } },
-        h('span', {}, vLabel(v)), h('span', { class: 'muted' }, `在庫${v.stock}　${yen(v.price || 0)}`), inCart ? h('b', { class: 'rg-n' }, '×' + inCart) : null);
-    })), h('button', { class: 'btn big in', style: 'width:100%', onclick: () => m.close() }, '閉じる')]);
-    const flash = v => { /* 追加の手応えはバー側の合計で見せる */ };
+    if (vs.length === 1) { addVar(p, vs[0], srcEl); return; }
+    const rows = vs.map(v => {
+      const out = (Number(v.stock) || 0) <= 0;
+      const n = h('b', { class: 'rg-n' }); const upN = () => { const q = (cart.find(l => l.vid === v.id) || {}).qty || 0; n.textContent = q ? '×' + q : ''; };
+      const el = h('button', { type: 'button', class: 'rg-var' + (out ? ' out' : ''), onclick: () => { addVar(p, v, el); upN(); drawGrid(); } },
+        h('span', {}, vLabel(v), out ? h('i', { class: 'rg-so' }, '売り切れ') : null), h('span', { class: out ? 'rg-red' : 'muted' }, `在庫${v.stock}　${yen(v.price || 0)}`), n);
+      upN(); return el;
+    });
+    const m = modal([h('h3', {}, p.name), h('div', { class: 'rg-vars' }, rows), h('button', { class: 'btn big in', style: 'width:100%', onclick: () => m.close() }, '閉じる')]);
   };
   const tile = p => {
-    const n = cart.filter(l => l.p && l.p.id === p.id).reduce((t, l) => t + l.qty, 0);
-    const el = h('button', { type: 'button', class: 'rg-tile' + (p.image_url ? ' img' : ''), style: p.image_url ? '' : 'background:' + colorOf(p.category || ''), onclick: () => { pickVar(p); } },
+    const n = cart.filter(l => l.p && l.p.id === p.id).reduce((t, l) => t + l.qty, 0); const st = stockOf(p);
+    const el = h('button', { type: 'button', class: 'rg-tile' + (p.image_url ? ' img' : ''), style: p.image_url ? '' : 'background:' + colorOf(p.category || ''), onclick: ev => { pickVar(p, el); } },
       p.image_url ? h('img', { src: String(p.image_url).split('?')[0], alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null,
-      h('span', { class: 'rg-name' }, p.name), n ? h('b', { class: 'rg-badge' }, n) : null);
+      h('span', { class: 'rg-name' }, p.name), n ? h('b', { class: 'rg-badge' }, n) : null,
+      st <= 0 ? h('span', { class: 'rg-so-badge' }, '売り切れ') : st <= 2 ? h('span', { class: 'rg-low-badge' }, '残り' + st) : null);
+    el.dataset.pid = p.id; if (st <= 0) el.classList.add('soldout');
     const im = el.querySelector('img'); if (im) im.addEventListener('error', () => { im.remove(); el.classList.remove('img'); el.style.background = colorOf(p.category || ''); });
     el.style.setProperty('--c', colorOf(p.category || ''));
     return el;
@@ -991,6 +1003,7 @@ async function registerView(liveId) {
     if (tab === 'search') { const t = normName(search); rows = t ? products.filter(p => normName(p.name).includes(t) || normName(p.category || '').includes(t)) : products; }
     else if (cat !== '') rows = products.filter(p => (p.category || '') === cat);
     grid.replaceChildren(...(rows.length ? rows.map(tile) : [h('p', { class: 'empty', style: 'grid-column:1/-1' }, '該当する商品がありません。')]));
+    if (popPid) { const el = grid.querySelector(`[data-pid="${popPid}"]`); popPid = null; pop(el); }
   };
   const customModal = () => {
     const nm = h('input', { type: 'text', placeholder: '例: ステッカー（名前なし）', autocomplete: 'off' }); const pr = intField(null, '金額'); const msg = h('p', { class: 'form-err' });
@@ -1032,7 +1045,7 @@ async function registerView(liveId) {
       h('div', { class: 'rg-change' }, g == null ? '' : g >= t ? `お釣り ${yen(g - t)}` : `あと ${yen(t - g)} 足りません`)] : [h('p', { class: 'hint' }, 'PayPayで送金されたのを確認してから、「会計する」を押してください。')])); };
     const upCash2 = () => { const t = total(); const g = given === '' ? null : Number(given); const el = cashBox.querySelector('.rg-change'); if (el) el.textContent = g == null ? '' : g >= t ? `お釣り ${yen(g - t)}` : `あと ${yen(t - g)} 足りません`; };
     const drawList = () => { list.replaceChildren(...cart.map((l, i) => h('div', { class: 'rg-line' },
-      h('div', { class: 'rg-lname' }, h('div', {}, l.name), l.label ? h('div', { class: 'lsub' }, l.label) : null),
+      h('div', { class: 'rg-lname' }, h('div', {}, l.name), l.label ? h('div', { class: 'lsub' }, l.label) : null, l.v && l.qty > (Number(l.v.stock) || 0) ? h('div', { class: 'rg-red', style: 'font-size:12px' }, `⚠ 在庫は${Number(l.v.stock) || 0}点です`) : null),
       h('div', { class: 'stepper' }, h('button', { type: 'button', class: 'chip', 'aria-label': '減らす', onclick: () => { l.qty -= 1; if (l.qty < 1) cart.splice(i, 1); persist(); if (!cart.length) { m.close(); drawBar(); return; } drawList(); drawBar(); } }, '−'), h('b', {}, l.qty),
         h('button', { type: 'button', class: 'chip', 'aria-label': '増やす', onclick: () => { l.qty += 1; persist(); drawList(); drawBar(); } }, '＋')),
       h('div', { class: 'rg-lprice' }, yen(l.qty * l.price))))); sum.textContent = `${count()}点　合計 ${yen(total())}`; upCash(); };

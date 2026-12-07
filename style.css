@@ -196,3 +196,18 @@ input[type=date]::-webkit-calendar-picker-indicator{display:none}
 .ph-box{text-align:center}.ph-img{width:140px;height:140px;object-fit:cover;border-radius:12px;border:1px solid var(--line)}
 .ph-none{width:140px;height:140px;border-radius:12px;border:1.5px dashed var(--line);display:inline-grid;place-items:center;color:var(--muted);font-size:13px}
 .rg-line .stepper{display:flex;flex-direction:row;align-items:center;gap:8px}.rg-line .stepper b{min-width:18px;text-align:center}.rg-line .chip{min-height:40px;min-width:40px;align-items:center;justify-content:center;padding:4px 10px}
+
+.rg-tile{transition:transform .08s}
+.rg-pulse{animation:rgpulse .28s ease-out}
+@keyframes rgpulse{0%{transform:scale(1)}40%{transform:scale(.93);filter:brightness(1.35)}100%{transform:scale(1)}}
+.rg-plus{position:absolute;left:50%;top:38%;transform:translateX(-50%);font-weight:900;font-size:26px;color:#fff;text-shadow:0 2px 8px #000c;pointer-events:none;animation:rgplus .7s ease-out forwards;z-index:3}
+@keyframes rgplus{0%{opacity:0;transform:translate(-50%,10px) scale(.7)}25%{opacity:1}100%{opacity:0;transform:translate(-50%,-34px) scale(1.2)}}
+.rg-var{position:relative}.rg-var.rg-pulse{animation:rgpulse .28s ease-out}
+.rg-var .rg-plus{left:auto;right:56px;top:6px;font-size:18px;color:var(--cyan);transform:none}
+.rg-var .rg-n{font-size:16px;min-width:34px;text-align:right}
+.rg-tile.soldout::after{content:'';position:absolute;inset:0;background:#000b;z-index:1}.rg-tile.soldout .rg-name{position:relative;z-index:2;opacity:.8}
+.rg-so-badge{position:absolute;top:8px;left:8px;background:#ff5470;color:#fff;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:900;z-index:2}
+.rg-low-badge{position:absolute;top:8px;left:8px;background:#ffd23f;color:#111;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:900;z-index:2}
+.rg-var.out{opacity:.7;border-color:#ff547088;background:#ff54701a}
+.rg-so{margin-left:8px;background:#ff5470;color:#fff;border-radius:6px;padding:1px 7px;font-size:11px;font-style:normal;font-weight:900}
+.rg-red{color:#ff5470;font-weight:800}
