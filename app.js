@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=117';
-import * as R from './rules.js?v=117';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=118';
+import * as R from './rules.js?v=118';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=117';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=118';
 // X有料会員（長文OK）かどうか。端末ごとの設定で、初期は有料会員（文字数を気にしない）
 try { R.setXPremium(localStorage.getItem('bq_x_premium') !== '0'); } catch (e) { /* 保存できなくても動く */ }
 
@@ -222,7 +222,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/07-117'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/07-118'),
   ]);
 }
 
@@ -1048,19 +1048,32 @@ async function registerView(liveId) {
       const lines = cart.map(l => ({ category: l.p ? (l.p.category || '') : '', menu: l.name, type1: l.v ? (l.v.color || '') : '', type2: l.v ? (l.v.size || '') : '', qty: l.qty, price: l.price, variant_id: l.vid || null }));
       const imp = { file_name: 'レジ', hash: 'reg-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()), month: date.slice(0, 7) + '-01', baskets: [{ sale_date: date, txn_no: txn, staff: state.by, item_count: String(count()), total: String(t), lines }], map: [], by: state.by };
       const meta = { date, txn, pay, received: pay === 'cash' ? g : t, live: liveId, by: state.by };
-      const done = (queuedFlag) => { cart = []; persist(); m.close(); drawBar(); drawGrid(); getFx(`+${yen(t)}`, queuedFlag ? '保存（あとで送信）' : 'MONEY GET!'); if (pay === 'cash' && g > t) toast(`お釣り ${yen(g - t)}`, 'ok'); drawPend(); };
+      const done = (queuedFlag) => { regSave(REG_HOLD(liveId) + '_last', queuedFlag ? null : { date, txn, total: t }); lastSale = queuedFlag ? null : { date, txn, total: t }; drawUndo(); cart = []; persist(); m.close(); drawBar(); drawGrid(); getFx(`+${yen(t)}`, queuedFlag ? '保存（あとで送信）' : 'MONEY GET!'); if (pay === 'cash' && g > t) toast(`お釣り ${yen(g - t)}`, 'ok'); drawPend(); };
       try { await api.airImport(imp); try { await api.basketMeta(meta); } catch (_) { const q = regLoad(REG_Q, []); q.push({ imp: { ...imp, hash: imp.hash }, meta }); regSave(REG_Q, q); } done(false); }
       catch (e) {
         if (e instanceof ApiError && e.code === 'net' || /通信|fetch|network/i.test(errMsg(e))) { const q = regLoad(REG_Q, []); q.push({ imp, meta }); regSave(REG_Q, q); done(true); }
         else { msg.textContent = errMsg(e); ok.disabled = false; }
       }
     } }, '会計する');
-    const m = modal([h('h3', {}, '会計'), list, sum, payBox, cashBox, msg, ok, h('button', { class: 'btn ghost', style: 'width:100%;margin-top:6px', onclick: () => m.close() }, '戻る')]);
+    const m = modal([h('h3', {}, '会計'), list, sum, payBox, cashBox, msg, ok, h('button', { class: 'btn ghost', style: 'width:100%;margin-top:6px', onclick: () => m.close() }, '戻る'), h('button', { class: 'btn ghost', style: 'width:100%;margin-top:6px;color:#ff5470', onclick: async () => { if (!(await confirmBox('カートを空にしますか？', 'いまのカートの商品をすべて外します（会計は記録されません）。', '空にする'))) return; cart = []; persist(); m.close(); drawBar(); drawGrid(); } }, '🗑 カートを空にする')]);
     drawList(); drawPay();
   };
-  const undo = h('button', { type: 'button', class: 'btn small ghost', onclick: () => { location.hash = '#/live?id=' + liveId; } }, '直前の会計を直す・消す →ライブ詳細へ');
+  let lastSale = regLoad(REG_HOLD(liveId) + '_last', null);
+  const undoBox = h('div', { style: 'text-align:center;margin:14px 0 80px' });
+  const drawUndo = () => undoBox.replaceChildren(
+    lastSale ? h('button', { type: 'button', class: 'btn ghost', style: 'color:#ff5470', onclick: async () => {
+      if (!(await confirmBox('直前の会計を取り消しますか？', yen(lastSale.total) + ' の会計を消して、売上と在庫を元に戻します。', '取り消す'))) return;
+      try {
+        const bs = await api.airBaskets(); const b = bs.find(x => x.sale_date === lastSale.date && x.txn_no === lastSale.txn);
+        if (!b) throw new ApiError('会計が見つかりません（すでに消した可能性があります）');
+        if (!state.by) { await pickBy(true); if (!state.by) return; }
+        await api.airBasketEdit({ basket: b.id, lines: [], by: state.by });
+        lastSale = null; regSave(REG_HOLD(liveId) + '_last', null); drawUndo(); toast('直前の会計を取り消しました', 'ok');
+      } catch (e) { toast(errMsg(e), 'err'); }
+    } }, '↩ 直前の会計を取り消す（' + yen(lastSale.total) + '）') : null,
+    h('div', { style: 'margin-top:8px' }, h('a', { class: 'hint', href: '#/live?id=' + liveId }, 'それ以前の会計を直す・消す → ライブ詳細へ')));
   const head = h('div', { class: 'lsub', style: 'margin:2px 4px 6px' }, `${live.event_name}（${dshow(live.live_date)}）の物販`);
-  body.replaceChildren(head, pend, top, grid, h('div', { style: 'text-align:center;margin:14px 0 80px' }, undo));
+  body.replaceChildren(head, pend, top, grid, undoBox); drawUndo();
   document.body.appendChild(bar); const off = () => { bar.remove(); window.removeEventListener('hashchange', off); }; window.addEventListener('hashchange', off);
   drawTop(); drawGrid(); drawBar(); drawPend();
   window.addEventListener('online', async () => { const n = await regFlush(); if (n) { toast(n + '件の会計を送りました', 'ok'); drawPend(); } }, { once: true });
