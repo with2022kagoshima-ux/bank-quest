@@ -266,7 +266,14 @@ export function legacyVenueTag(live) {
   const plain = venuePlainName(live).split(/\s+/).filter(Boolean);
   return plain.length ? tagify(plain[plain.length - 1]) : '';
 }
+/** ライブごとに決めた共通ハッシュタグ（空白区切り）。# が無くても付ける */
+export function customTags(live) {
+  const s = live && typeof live.tagsAll === 'string' ? live.tagsAll : '';
+  return [...new Set(s.split(/[\s,、，]+/).map(x => x.trim()).filter(Boolean).map(x => (/^[#＃]/.test(x) ? '#' + x.slice(1) : '#' + x)).filter(x => x.length > 1))];
+}
 export function defaultHashtags(live, destKey) {
+  const ct = customTags(live);
+  if (ct.length) return ct.slice(0, destKey === 'instagram' ? IG_MAX_HASHTAGS : (destKey === 'x' && X_LIMIT <= 280 ? 3 : 99)).join(' ');
   const tags = ['#Wiθ', '#ライブ告知'];
   const plain = venuePlainName(live).split(/\s+/).filter(Boolean);
   if (live.region) tags.push(tagify(live.region));
@@ -328,7 +335,7 @@ export function generateContent(live, destKey) {
     case 'x': {
       // 上限（無料は280・全角は2、Premiumは25,000）に収まるよう、情報を少しずつ削った候補から最初に収まるものを使う
       // X Premium（長文OK）ならInstagramと同じハッシュタグ。無料（280字）なら #Wiθ だけ
-      const xTags = X_LIMIT > 280 ? defaultHashtags(live, 'x') : '#Wiθ';
+      const xTags = X_LIMIT > 280 || customTags(live).length ? defaultHashtags(live, 'x') : '#Wiθ';
       const compose = (b) => [b, link, xTags].filter(Boolean).join('\n\n');
       const perfShort = [snsSection(actLabelOf(live), perf.map(shortName)), shopBlock].filter(Boolean).join('\n\n');
       const perfSlash = [inlineSection(actLabelOf(live), perf.map(shortName)), inlineSection(shopLabelOf(live), shopLines)].filter(Boolean).join('\n');
@@ -347,7 +354,7 @@ export function generateContent(live, destKey) {
     case 'youtube': {
       const title = truncate(`${HEAD}${stripBrackets(live.title || '')} ${fmtDateShort(live.date)} ${venuePlainName(live)}`.trim(), 100);
       const body = sns(block, perfBlock, tail, extra, link ? `▼チケット予約\n${link}` : '');
-      return { title, body, hashtags: '#Wiθ #ライブ', link: '', format: 'video', privacy: 'private' };
+      return { title, body, hashtags: customTags(live).length ? defaultHashtags(live, 'youtube') : '#Wiθ #ライブ', link: '', format: 'video', privacy: 'private' };
     }
     case 'googleForm': {
       // 既存フォームと同じ書き方：「2026/10/10 (土) 神戸 太陽と虎」＋ 案内文
@@ -486,7 +493,7 @@ function generateAnnouncement(a, destKey) {
     case 'instagram':
       return { body: sns(info, ...main, msg, link && profileReserveOn(a) ? 'チケット予約は、プロフィールのリンク or DMから！' : ''), hashtags, link, format: 'feed' };
     case 'x': {
-      const xTags = X_LIMIT > 280 ? defaultHashtags(a, 'x') : '#Wiθ';
+      const xTags = X_LIMIT > 280 || customTags(a).length ? defaultHashtags(a, 'x') : '#Wiθ';
       const compose = (b) => [b, link, xTags].filter(Boolean).join('\n\n');
       const slimAct = a.announceType === 'addAct'
         ? [added.length ? `追加出演決定！\n${added.join('\n')}` : '', inlineSection(actLabelOf(a), perf.map(shortName))]
@@ -500,7 +507,7 @@ function generateAnnouncement(a, destKey) {
       return { body: sns(info, ...main, msg, '🎟 予約はプロフィールから'), hashtags, link: '', format: 'video', privacy: '' };
     case 'youtube': {
       const title = truncate(`${head}${a.title || ''} ${fmtDateShort(a.date)} ${venuePlainName(a)}`.trim(), 100);
-      return { title, body: sns(info, ...main, msg, link ? `▼チケット予約\n${link}` : ''), hashtags: '#Wiθ #ライブ', link: '', format: 'video', privacy: 'private' };
+      return { title, body: sns(info, ...main, msg, link ? `▼チケット予約\n${link}` : ''), hashtags: customTags(a).length ? defaultHashtags(a, 'youtube') : '#Wiθ #ライブ', link: '', format: 'video', privacy: 'private' };
     }
     case 'wordpress': {
       // 公式サイトのNEWS（通常の投稿）に下書きで作る

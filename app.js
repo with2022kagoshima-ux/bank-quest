@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=113';
-import * as R from './rules.js?v=113';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=114';
+import * as R from './rules.js?v=114';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=113';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=114';
 // X有料会員（長文OK）かどうか。端末ごとの設定で、初期は有料会員（文字数を気にしない）
 try { R.setXPremium(localStorage.getItem('bq_x_premium') !== '0'); } catch (e) { /* 保存できなくても動く */ }
 
@@ -222,7 +222,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 11/27-113'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/07-114'),
   ]);
 }
 
@@ -1552,6 +1552,7 @@ async function liveFormView(id) {
       date: h('input', { type: 'date', value: l ? String(l.live_date).slice(0, 10) : ymd() }),
       open: txt(info.open_time, '18:00'), start: txt(info.start_time, '18:30'), end: txt(info.end_time, '22:00'),
       venue: txt(l && l.venue_name, '例: 神戸 太陽と虎(@taitora_kobe)', { list: 'lf-venues' }), pref: txt(l && l.prefecture, '例: 神戸'), address: txt(a.venueAddress, '例: 兵庫県神戸市中央区…'), bitVenue: txt(a.bitVenue, '空欄なら上の会場名を使います'), bitAddress: txt(a.bitAddress, '空欄なら上の住所を使います'),
+      tagsAll: txt(a.tagsAll, '例: #Wiθ #鹿児島 #ライブ（空欄なら自動）'),
       actLabel: txt(l ? a.actLabel : 'ACT', 'ACT'), shopLabel: txt(a.shopLabel, 'SHOP'),
       performers: area(info.performers, '1行に1組ずつ。「ほか」と書くと and more... になります', 5), shops: area(a.shops, '1行に1店ずつ。「FOOD:」のように最後に「:」を付けた行は小見出し', 4),
       price: txt(info.ticket_price, '例: ADV ¥3,500 / DOOR ¥4,000'), drink: txt(l ? a.drinkFee : '+1D', '例: +1D ¥600'),
@@ -1589,7 +1590,7 @@ async function liveFormView(id) {
       const ni = { official_title: E.official.value.trim() || null, open_time: E.open.value.trim(), start_time: E.start.value.trim(), end_time: E.end.value.trim(), ticket_price: E.price.value.trim(), performers: E.performers.value, reserve_url: E.reserve.value.trim(),
         ann: { ...(E.address.value.trim() ? { venueAddress: E.address.value.trim() } : {}), ...(E.bitVenue.value.trim() ? { bitVenue: E.bitVenue.value.trim() } : {}), ...(E.bitAddress.value.trim() ? { bitAddress: E.bitAddress.value.trim() } : {}), ...(E.drink.value.trim() ? { drinkFee: E.drink.value.trim() } : {}), ...(E.bonus.value.trim() ? { bonus: E.bonus.value.trim() } : {}), ...(E.sales.value.trim() ? { salesMethod: E.sales.value.trim() } : {}), ...(E.shops.value.trim() ? { shops: E.shops.value } : {}),
           ...(E.notes.value.trim() ? { notes: E.notes.value.trim() } : {}), ...(E.announce.value.trim() ? { announcement: E.announce.value.trim() } : {}), ...(E.playguide.value.trim() ? { playguideUrl: E.playguide.value.trim() } : {}),
-          ...(st.head !== null ? { snsHead: st.head === '' ? ' ' : st.head } : {}), ...(E.actLabel.value.trim() ? { actLabel: E.actLabel.value.trim() } : {}), ...(E.shopLabel.value.trim() ? { shopLabel: E.shopLabel.value.trim() } : {}), ...(pr.checked ? {} : { profileReserve: false }), ...(a.releaseAt ? { releaseAt: a.releaseAt } : {}) } };
+          ...(st.head !== null ? { snsHead: st.head === '' ? ' ' : st.head } : {}), ...(E.tagsAll.value.trim() ? { tagsAll: E.tagsAll.value.trim() } : {}), ...(E.actLabel.value.trim() ? { actLabel: E.actLabel.value.trim() } : {}), ...(E.shopLabel.value.trim() ? { shopLabel: E.shopLabel.value.trim() } : {}), ...(pr.checked ? {} : { profileReserve: false }), ...(a.releaseAt ? { releaseAt: a.releaseAt } : {}) } };
       return { nl, ni };
     };
     function refresh() {
@@ -1619,6 +1620,9 @@ async function liveFormView(id) {
         const { ni } = build();
         const ann = { ...ni.ann }; if (ann.snsHead === ' ') ann.snsHead = ' ';
         await api.saveLiveInfo(lid, { official_title: ni.official_title, open_time: ni.open_time || null, start_time: ni.start_time || null, end_time: ni.end_time || null, ticket_price: ni.ticket_price || null, performers: ni.performers.trim() || null, reserve_url: ni.reserve_url || null, ann: Object.keys(ann).length ? ann : null });
+        if (lid && (a.tagsAll || '') !== (E.tagsAll.value.trim())) {
+          try { const lp = await api.livePosts(lid); for (const p of lp) if (['instagram', 'x', 'tiktok', 'youtube'].includes(p.dest) && p.hashtags != null) await api.saveLivePost(lid, p.dest, { hashtags: null }, state.by); } catch (e) { toast('タグの一斉変更が一部できませんでした: ' + errMsg(e), 'err'); }
+        }
         if (flyer.files && flyer.files[0]) { try { await api.addLiveFile(lid, 'flyer', flyer.files[0], state.by); } catch (e) { toast('フライヤー画像だけ保存できませんでした: ' + errMsg(e), 'err'); } }
         toast(id ? '保存しました' : 'ライブを登録しました', 'ok'); location.hash = '#/live?id=' + lid;
       } catch (e) { msg.textContent = errMsg(e); ok.disabled = false; }
@@ -1649,7 +1653,7 @@ async function liveFormView(id) {
       h('p', { class: 'hint' }, '分からない項目は空欄のままで大丈夫です。保存すると、各SNS向けの文章が自動で作られます(あとから個別に直せます)。'),
       sec('📩 かんたん入力', mailBtn),
       sec('基本情報', field('出演？主催？', chips([{ id: 'attend', label: '出演(呼ばれた)' }, { id: 'host', label: '主催(自分たちで開催)' }], st.kind, k => { st.kind = k; refresh(); })),
-        field('公演名', E.name), field('正式なライブ名(任意)', E.official), field('SNSの本文の見出し(1行目)', headChips), headIn, field('日付', E.date)),
+        field('公演名', E.name), field('正式なライブ名(任意)', E.official), field('SNSの本文の見出し(1行目)', headChips), headIn, field('ハッシュタグ（全SNS共通・空白で区切る）', E.tagsAll, 'ここを変えて保存すると、Instagram・X・TikTok・YouTubeの文章のタグが一斉に変わります（Instagramは先頭5個まで）。空欄なら自動で作ります'), field('日付', E.date)),
       sec('時間', two(field('開場', E.open), field('開演', E.start)), field('終演', E.end)),
       sec('会場', field('会場名', E.venue, '会場のSNSアカウントは「(@○○)」で書くと、Instagramで使えます'), dl, field('地域', E.pref), field('会場の住所', E.address, 'Bandsintown用CSVの住所欄に入ります（任意）'), addrBtn, addrCand, field('Bandsintown用の会場名（サーキットなど、会場が複数のとき）', E.bitVenue, 'Wiθが出る会場が決まったら入れてください。決まるまでは、CSVは作れません'), field('Bandsintown用の住所', E.bitAddress)),
       sec('出演者・出店', two(field('出演者の見出し', E.actLabel), field('出店の見出し', E.shopLabel)), field('出演者', E.performers), field('出店', E.shops)),
@@ -1767,7 +1771,7 @@ const ANN_FIELDS = [
   ['venueAddress', '会場の住所(Bandsintownに入ります)', 'text'], ['bitVenue', 'Bandsintown用の会場名(会場が複数のとき、Wiθが出る会場)', 'text'], ['bitAddress', 'Bandsintown用の住所', 'text'], ['drinkFee', 'ドリンク代(例 +1D ¥600)', 'text'], ['bonus', '入場特典', 'text'], ['salesMethod', '販売方法・予約方法', 'area'],
   ['shops', '出店(1行に1店。「FOOD:」のように:で終わる行は小見出し)', 'area'], ['notes', '注意事項など', 'area'], ['announcement', '追加の一言(SNSの本文に入ります)', 'area'],
   ['playguideUrl', 'プレイガイドのURL', 'text'], ['snsHead', 'SNS本文の見出し(空欄で見出しなし。未設定は【LIVE INFO】)', 'text'],
-  ['actLabel', '出演者の見出し(未設定はACT)', 'text'], ['shopLabel', '出店の見出し(未設定はSHOP)', 'text'],
+  ['tagsAll', 'ハッシュタグ(全SNS共通)', 'text'], ['actLabel', '出演者の見出し(未設定はACT)', 'text'], ['shopLabel', '出店の見出し(未設定はSHOP)', 'text'],
 ];
 const ANN_DESTS = ['instagram', 'x', 'tiktok', 'youtube', 'wordpress', 'googleForm', 'bandsintown'];
 const ANN_STATUS = ['notStarted', 'draft', 'manualPending', 'manualDone', 'success', 'skipped'];
