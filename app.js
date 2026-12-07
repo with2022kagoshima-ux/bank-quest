@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=115';
-import * as R from './rules.js?v=115';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=116';
+import * as R from './rules.js?v=116';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=115';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=116';
 // X有料会員（長文OK）かどうか。端末ごとの設定で、初期は有料会員（文字数を気にしない）
 try { R.setXPremium(localStorage.getItem('bq_x_premium') !== '0'); } catch (e) { /* 保存できなくても動く */ }
 
@@ -222,7 +222,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/07-115'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/07-116'),
   ]);
 }
 
@@ -2623,6 +2623,26 @@ async function liveView(id) {
         if (!state.by) { await pickBy(true); if (!state.by) return; }
         try { const c = await api.airLinkOvernight(l.id, state.by); toast(`${c}件をこのライブにひも付けました`, 'ok'); reload(); } catch (e) { toast(errMsg(e), 'err'); }
       } }, 'このライブにひも付ける')) : null;
+    const basketCard = conf ? null : (() => {
+      const bx = h('div', {});
+      const card = h('section', { class: 'card' }, h('div', { class: 'cap' }, '🧾 物販の会計（足す・直す・消す）'),
+        h('p', { class: 'hint' }, 'レジに入れ忘れた分を足したり、数・金額を直したり、まちがった会計を消したりできます。売上・在庫・STS取り分にも反映されます。'), bx,
+        h('button', { class: 'btn', style: 'width:100%;margin-top:8px', onclick: () => basketModal(l, null, [], reload) }, '＋ 会計を追加（入れ忘れ）'));
+      (async () => {
+        try {
+          const mine = [...myAb].sort((x, y) => String(x.txn_stamp || x.txn_no).localeCompare(String(y.txn_stamp || y.txn_no)));
+          const ls = mine.length ? await api.airBasketLines(mine.map(b => b.id)) : [];
+          bx.replaceChildren(...(mine.length ? mine.map(b => {
+            const bl = ls.filter(x => x.basket_id === b.id);
+            const txt = bl.map(x => x.menu + ([x.type1, x.type2].filter(Boolean).length ? ' ' + [x.type1, x.type2].filter(Boolean).join('/') : '') + ' ×' + x.qty).join('、');
+            return h('div', { class: 'lrow', style: 'align-items:flex-start;gap:8px' },
+              h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'lsub' }, (b.txn_stamp ? String(b.txn_stamp).slice(11, 16) + ' ・ ' : '') + yen(b.total)), h('div', { style: 'overflow-wrap:anywhere' }, txt || '(品目の記録なし)')),
+              h('button', { class: 'btn small ghost', onclick: () => basketModal(l, b, bl, reload) }, '✏️ 直す'));
+          }) : [h('p', { class: 'empty' }, 'このライブにひも付いた会計は、まだありません。')]));
+        } catch (e) { bx.replaceChildren(h('p', { class: 'form-err' }, errMsg(e))); }
+      })();
+      return card;
+    })();
     const upBox = h('div', {}); const upIn = h('input', { type: 'file', accept: '.csv,text/csv', style: 'display:none' });
     upIn.addEventListener('change', async () => {
       const f = upIn.files[0]; if (!f) return; upBox.replaceChildren(loading());
@@ -2637,7 +2657,7 @@ async function liveView(id) {
       conf ? h('p', { class: 'hint' }, '確定済みです。記録を足したり取り消したりするには、先に「確定を解除」してください。') : h('div', { class: 'duo' },
         h('button', { class: 'btn in', onclick: () => liveEntryModal(l, true, reload) }, '💰 収入を追加'),
         h('button', { class: 'btn out', onclick: () => liveEntryModal(l, false, reload) }, '💸 支出を追加')),
-      upCard, ovnCard, airCard,
+      upCard, ovnCard, airCard, basketCard,
       h('section', { class: 'card' }, h('div', { class: 'cap' }, '🛒 BASEの在庫'),
         h('p', { class: 'hint' }, '物販の入力が終わったら押してください。前回の反映から増えた・減った数だけをBASEに足し引きします。'),
         h('button', { class: 'btn', style: 'width:100%', onclick: () => baseSyncModal(l.id, reload) }, '🛒 BASEの在庫に反映')),
@@ -3047,6 +3067,70 @@ async function airView() {
       h('div', { class: 'cap sec' }, '日ごとの売上とライブのひも付け'),
       ...(rows.length ? rows : [h('p', { class: 'empty' }, 'まだ取り込んでいません。')]));
   } catch (e) { if (my === renderId) body.replaceChildren(errorBox(e, airView)); }
+}
+
+// 物販の会計を、手で足したり直したり消したりする（レジに入れ忘れた分など）。売上・在庫・STS取り分も一緒に変わる
+async function basketModal(l, basket, lines, done) {
+  let products = [];
+  try { products = await api.products(); } catch (e) { toast(errMsg(e), 'err'); return; }
+  const vs = []; for (const p of products) for (const v of p.variants) vs.push({ id: v.id, name: p.name + ' ' + vLabel(v), p, v });
+  vs.sort((x, y) => x.name.localeCompare(y.name, 'ja'));
+  const byId = new Map(vs.map(x => [x.id, x]));
+  const rows = (lines && lines.length ? lines : [{}]).map(x => ({ category: x.category || '', menu: x.menu || '', type1: x.type1 || '', type2: x.type2 || '', variant_id: x.variant_id || '', qty: x.qty || 1, price: x.price == null ? '' : x.price, keep: !!x.menu, touched: x.price != null }));
+  const date = String(l.live_date || '').slice(0, 10);
+  const box = h('div', {}); const sum = h('div', { class: 'lsub', style: 'margin:6px 0' }); const msg = h('p', { class: 'form-err', role: 'alert' });
+  const total = () => rows.reduce((t, r) => t + (Number(r.qty) || 0) * (Number(r.price) || 0), 0);
+  const upSum = () => { sum.textContent = '合計 ' + yen(total()) + ' ／ ' + rows.reduce((t, r) => t + (Number(r.qty) || 0), 0) + '点'; };
+  const draw = () => {
+    box.replaceChildren(...rows.map((r, i) => {
+      const orig = r.keep && r.menu ? '（' + r.menu + ([r.type1, r.type2].filter(Boolean).length ? ' ' + [r.type1, r.type2].filter(Boolean).join('/') : '') + '・商品と未対応）' : '商品を選ぶ';
+      const sel = h('select', { class: 'sel' }, h('option', { value: '' }, orig), ...vs.map(x => h('option', { value: x.id, selected: x.id === r.variant_id ? true : null }, x.name)));
+      sel.addEventListener('change', () => { r.variant_id = sel.value; const x = byId.get(sel.value); if (x) { r.menu = x.p.name; r.type1 = x.v.color || ''; r.type2 = x.v.size || ''; r.keep = false; if (!r.touched) r.price = x.v.price == null ? '' : x.v.price; } draw(); });
+      const q = intField(r.qty, '1'); q.addEventListener('input', () => { r.qty = numOrNull(q) || 0; upSum(); });
+      const pr = intField(r.price, '金額'); pr.addEventListener('input', () => { r.price = numOrNull(pr) == null ? '' : numOrNull(pr); r.touched = true; upSum(); });
+      return h('div', { class: 'saleline', style: 'flex-direction:column;gap:6px;align-items:stretch' }, sel,
+        h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('span', { class: 'lsub' }, '数'), h('div', { style: 'width:64px' }, q), h('span', { class: 'lsub' }, '単価 ¥'), h('div', { style: 'flex:1' }, pr),
+          rows.length > 1 ? h('button', { type: 'button', class: 'btn small ghost', 'aria-label': 'この行を消す', onclick: () => { rows.splice(i, 1); draw(); } }, '✕') : null));
+    })); upSum();
+  };
+  draw();
+  const collect = () => {
+    msg.textContent = '';
+    const out = [];
+    for (const r of rows) {
+      if (!r.variant_id && !r.menu) { msg.textContent = '商品を選んでください（いらない行は ✕ で消せます）'; return null; }
+      const qty = Number(r.qty) || 0; if (qty < 1) { msg.textContent = '数は1以上にしてください'; return null; }
+      if (r.price === '' || r.price == null || !Number.isFinite(Number(r.price))) { msg.textContent = '単価を入れてください'; return null; }
+      out.push({ category: r.category || '', menu: r.menu, type1: r.type1 || '', type2: r.type2 || '', qty, price: Number(r.price), variant_id: r.variant_id || null });
+    }
+    return out;
+  };
+  const save = h('button', { class: 'btn big in', onclick: async () => {
+    const out = collect(); if (!out) return;
+    if (!state.by) { await pickBy(true); if (!state.by) return; }
+    save.disabled = true;
+    try {
+      if (basket) { await api.airBasketEdit({ basket: basket.id, lines: out, by: state.by }); toast('会計を直しました（売上・在庫も更新）', 'ok'); }
+      else {
+        const now = new Date(); const p2 = n => String(n).padStart(2, '0');
+        const txn = '9000' + date.replaceAll('-', '') + p2(now.getHours()) + p2(now.getMinutes()) + p2(now.getSeconds()) + 'M' + String(Math.floor(Math.random() * 90) + 10);
+        const tot = out.reduce((t, x) => t + x.qty * x.price, 0);
+        await api.airImport({ file_name: '手入力の会計', hash: 'manual-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()), month: date.slice(0, 7) + '-01', baskets: [{ sale_date: date, txn_no: txn, staff: '手入力', item_count: String(out.reduce((t, x) => t + x.qty, 0)), total: String(tot), lines: out }], map: [], by: state.by });
+        try { await api.airBasketLink(date, txn, l.id, state.by); } catch (_) { await api.airLink(date, l.id, state.by); }
+        toast('会計を追加しました（売上・在庫に反映）', 'ok');
+      }
+      m.close(); done();
+    } catch (e) { msg.textContent = errMsg(e); save.disabled = false; }
+  } }, basket ? '保存する' : '追加する');
+  const del = basket ? h('button', { class: 'btn ghost', style: 'color:#c0392b', onclick: async () => {
+    if (!(await confirmBox('この会計を削除しますか？', '売上・在庫・STS取り分から外れ、在庫が元に戻ります。', '削除する'))) return;
+    if (!state.by) { await pickBy(true); if (!state.by) return; }
+    try { await api.airBasketEdit({ basket: basket.id, lines: [], by: state.by }); toast('会計を削除しました', 'ok'); m.close(); done(); } catch (e) { msg.textContent = errMsg(e); }
+  } }, '🗑 この会計を削除') : null;
+  const m = modal([h('h3', {}, basket ? '会計を直す' : '会計を追加（入れ忘れ）'),
+    h('p', { class: 'muted' }, basket ? '数や金額、商品の選び直しができます。保存すると、売上と在庫もそれに合わせて直ります。' : dshow(l.live_date) + ' の会計として足します。売上・在庫・STS取り分に反映されます。'),
+    box, h('button', { type: 'button', class: 'btn small ghost', onclick: () => { rows.push({ category: '', menu: '', type1: '', type2: '', variant_id: '', qty: 1, price: '', keep: false, touched: false }); draw(); } }, '＋ 品目を足す'),
+    sum, h('p', { class: 'lsub' }, 'すでに「物販売上を記録する」を押している場合：増えた分は、もう一度「記録する」で足せます。減らした分は、下の「このライブのお金」の記録を取り消して入れ直してください。'), msg, h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, save, del, h('button', { class: 'btn ghost', onclick: () => m.close() }, 'やめる'))]);
 }
 
 async function airPreview(file, box, existing, reload, opt = {}) {

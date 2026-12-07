@@ -221,6 +221,15 @@ const real = {
   airLinkOvernight: (live, by) => rest('rpc/app_air_link_overnight', { method: 'POST', body: { p_live: live, p_by: by } }),
   liveMerchSale: o => rest('rpc/app_live_merch_sale', { method: 'POST', body: { p_live: o.live, p_date: o.date, p_lines: o.lines, p_received: o.received, p_memo: o.memo || null, p_by: o.by } }),
   airLink: (date, live, by) => rest('rpc/app_air_link', { method: 'POST', body: { p_date: date, p_live: live || null, p_by: by } }),
+  // 会計1件だけをライブにひも付ける（手入力の会計用。同じ日の他の会計は動かさない）
+  airBasketLink: (date, txn, live, by) => rest('air_baskets?sale_date=eq.' + encodeURIComponent(date) + '&txn_no=eq.' + encodeURIComponent(txn), { method: 'PATCH', prefer: 'return=minimal', body: { live_id: live || null, linked_at: live ? new Date().toISOString() : null, linked_by: live ? by : null } }),
+  async airBasketLines(ids) {
+    if (!ids || !ids.length) return [];
+    const r = await rest('air_lines?select=basket_id,line_no,category_name,menu_name,type1,type2,price,qty,variant_id&basket_id=in.(' + ids.join(',') + ')&order=basket_id,line_no&limit=3000');
+    return (r || []).map(x => ({ basket_id: x.basket_id, category: x.category_name || '', menu: x.menu_name || '', type1: x.type1 || '', type2: x.type2 || '', price: x.price, qty: x.qty, variant_id: x.variant_id || '' }));
+  },
+  // 会計の中身を差し替える（lines が空なら会計ごと削除）。在庫も元に戻して取り直す
+  airBasketEdit: o => rest('rpc/app_air_basket_edit', { method: 'POST', body: { p_basket: o.basket, p_lines: o.lines, p_by: o.by } }),
   // ---- 定期費用・テンプレート・バックアップ ----
   recurring: () => rest('recurring_rules?select=*,category:categories(name),payer:people(name)&order=next_due'),
   saveRule: (id, f) => rest(id ? `recurring_rules?id=eq.${id}` : 'recurring_rules', { method: id ? 'PATCH' : 'POST', prefer: 'return=minimal',
@@ -646,6 +655,17 @@ const SG = [{ id: 's1', title: 'ウィズ', kind: 'original', artist: null, alia
       }
       AI.unshift({ file_name: o.file_name, target_month: o.month, baskets_new: nw, hash: o.hash, imported_at: new Date().toISOString() });
       return { new: nw, skipped, lines: 0, stock_lines: stock, linked };
+    },
+    async airBasketLink(date, txn, live) { await wait(); for (const b of AB) if (b.sale_date === date && b.txn_no === txn) b.live_id = live || null; },
+    async airBasketLines(ids) { await wait(); return AB.filter(b => (ids || []).includes(b.id)).flatMap(b => (b.lines || []).map(l => ({ basket_id: b.id, category: l.category || '', menu: l.menu, type1: l.type1 || '', type2: l.type2 || '', price: l.price, qty: l.qty, variant_id: l.variant_id || '' }))); },
+    async airBasketEdit(o) {
+      await wait(); const i = AB.findIndex(b => b.id === o.basket); if (i < 0) throw new ApiError('会計が見つかりません');
+      const b = AB[i]; const mv = (l, sg) => { if (l.variant_id && b.sale_date > '2026-10-07') { const v = PR.flatMap(y => y.vars).find(x => x.id === l.variant_id); if (v) v.stock += sg * l.qty; } };
+      for (const l of b.lines || []) mv(l, 1);
+      if (!o.lines || !o.lines.length) { AB.splice(i, 1); return { deleted: true }; }
+      b.lines = o.lines.map(l => ({ ...l })); b.total = b.lines.reduce((s, l) => s + l.price * l.qty, 0); b.item_count = b.lines.reduce((s, l) => s + l.qty, 0);
+      for (const l of b.lines) mv(l, -1);
+      return { deleted: false, total: b.total };
     },
     async airLinkOvernight(live) { await wait(); const lv = LV.find(l => l.id === live); const nd = new Date(lv.live_date + 'T00:00:00Z'); nd.setUTCDate(nd.getUTCDate() + 1); const nds = nd.toISOString().slice(0, 10); let c = 0; for (const b of AB) { const st = b.txn_stamp; if (b.sale_date === nds && !b.live_id && st && st >= lv.live_date + 'T00:00:00' && st < nds + 'T06:00:00') { b.live_id = live; c++; } } return c; },
     async liveMerchSale(o) {
