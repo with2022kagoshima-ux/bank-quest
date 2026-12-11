@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=119';
-import * as R from './rules.js?v=119';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=120';
+import * as R from './rules.js?v=120';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=119';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=120';
 // X有料会員（長文OK）かどうか。端末ごとの設定で、初期は有料会員（文字数を気にしない）
 try { R.setXPremium(localStorage.getItem('bq_x_premium') !== '0'); } catch (e) { /* 保存できなくても動く */ }
 
@@ -222,7 +222,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/07-119'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/11-120'),
   ]);
 }
 
@@ -1639,7 +1639,11 @@ function parseOrganizerSections(lines, out) {
   for (const ln of (secs.ticket || [])) {
     const t = nf(ln).replace(/^[\s・\-*]+/, '').trim(); if (!t) continue;
     if (timeLine(ln)) { doTime(ln); continue; }
-    if (/ドリンク|1D\b|drink/i.test(t)) { const dm = /[¥￥]\s*([\d,]{3,5})|([\d,]{3,5})\s*円/.exec(t); out.drink = dm ? '+1D ' + amt(dm[1] || dm[2]) : '+1D'; continue; }
+    // 「前売り2,400円+1D」のように料金と +1D が同じ行にあるときは、料金はチケットとして読み、+1D はドリンク欄へ
+    const t1 = t.replace(/[+＋]?\s*1\s*D(?:rink)?\b/ig, ' ');
+    const hasPrice = /[¥￥]\s*[\d,]{3,6}|[\d,]{3,6}\s*円/.test(t1);
+    if (/ドリンク|drink/i.test(t1) || (/1D\b/i.test(t) && !hasPrice)) { const dm = /[¥￥]\s*([\d,]{3,5})|([\d,]{3,5})\s*円/.exec(t); out.drink = dm ? '+1D ' + amt(dm[1] || dm[2]) : '+1D'; continue; }
+    if (/1D\b/i.test(t) && !out.drink) out.drink = '+1D';
     const a = /^(?:ADV|前売り?)\s*[:：\/]?\s*[¥￥]?\s*([\d,]{3,6})/i.exec(t), d = /^(?:DOOR|当日)\s*[:：\/]?\s*[¥￥]?\s*([\d,]{3,6})/i.exec(t);
     if (a || d) { if (a) adv = 'ADV ' + amt(a[1]); if (d) door = 'DOOR ' + amt(d[1]); const d2 = /(?:DOOR|当日)\s*[:：\/]?\s*[¥￥]?\s*([\d,]{3,6})/i.exec(t); if (a && d2 && !door) door = 'DOOR ' + amt(d2[1]); continue; }
     const m = /^(.*?)[\s:：]*(?:[¥￥]\s*([\d,]{3,6})|([\d,]{3,6})\s*円|(無料|FREE))(.*)$/i.exec(t);
