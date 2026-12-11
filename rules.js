@@ -280,8 +280,10 @@ export function defaultHashtags(live, destKey) {
   else if (plain.length > 1 && !/[A-Za-z]/.test(plain[0])) tags.push(tagify(plain[0]));
   const vt = venueTag(live);
   if (vt) tags.push(vt);
-  if (destKey === 'tiktok') tags.push('#バンド', '#ライブ');
-  if (destKey === 'instagram' || destKey === 'x') tags.push('#バンド');
+  // イベント名（公演名）をハッシュタグに。例：WALK INN STUDIO!pre.「NORA」→ #WALKINNSTUDIOpreNORA
+  const evTag = tagify(stripBrackets(live.title || ''));
+  if (evTag && evTag.length > 1) tags.push(evTag);
+  if (destKey === 'tiktok') tags.push('#ライブ');
   // Instagramはハッシュタグ5個まで
   return [...new Set(tags.filter(Boolean))].slice(0, destKey === 'instagram' ? IG_MAX_HASHTAGS : 99).join(' ');
 }
