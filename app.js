@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=123';
-import * as R from './rules.js?v=123';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=124';
+import * as R from './rules.js?v=124';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=123';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=124';
 // X有料会員（長文OK）かどうか。端末ごとの設定で、初期は有料会員（文字数を気にしない）
 try { R.setXPremium(localStorage.getItem('bq_x_premium') !== '0'); } catch (e) { /* 保存できなくても動く */ }
 
@@ -67,23 +67,37 @@ function confirmBox(title, body, okLabel) {
   });
 }
 const imgLabel = f => f.name || (f.kind === 'story' ? 'ストーリー' : f.kind === 'square' ? '正方形' : 'フライヤー');
-// 画像をえらんで、プレビューを見ながら確認する（えらんだ画像、またはキャンセルなら false を返す）
-function confirmImg(title, body, okLabel, cands, furl, defId) {
+// 画像をえらんで、プレビューを見ながら確認する。
+// multi=false: えらんだ画像1枚(または null=画像なし)、multi=true: えらんだ順の配列。キャンセルなら false
+function confirmImg(title, body, okLabel, cands, furl, defId, multi) {
   return new Promise(res => {
-    let sel = cands.find(f => f.id === defId) || cands[0] || null;
-    const pv = h('img', { style: 'width:100%;max-height:36dvh;object-fit:contain;border-radius:10px;background:#000;margin-top:6px' });
-    const nm = h('div', { class: 'lsub' });
-    const thumbs = h('div', { style: 'display:flex;gap:8px;overflow-x:auto;margin-top:8px' });
+    const first = cands.find(f => f.id === defId) || cands[0] || null;
+    let sel = first ? [first] : [];
+    const pv = h('img', { style: 'width:100%;max-height:34dvh;object-fit:contain;border-radius:10px;background:#000' });
+    const nm = h('div', { style: 'font-weight:700;margin:8px 0 4px' });
+    const grid = h('div', { style: 'display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 10px' });
     const draw = () => {
-      if (sel) { pv.src = furl.get(sel.id); nm.textContent = '画像: ' + imgLabel(sel); } else nm.textContent = '画像: なし';
-      thumbs.replaceChildren(...cands.map(f => h('img', { src: furl.get(f.id), title: imgLabel(f), style: 'height:64px;border-radius:8px;cursor:pointer;flex:none;border:3px solid ' + (sel && f.id === sel.id ? '#e8579b' : 'transparent'), onclick: () => { sel = f; draw(); } })));
+      if (multi) nm.textContent = sel.length ? sel.length + '枚えらんでいます（えらんだ順に並びます）' : '画像をえらんでください';
+      else nm.textContent = '画像: ' + (sel[0] ? imgLabel(sel[0]) : 'なし');
+      if (!multi && sel[0]) pv.src = furl.get(sel[0].id);
+      grid.replaceChildren(...cands.map(f => {
+        const i = sel.findIndex(x => x.id === f.id), on = i >= 0;
+        return h('div', { style: 'position:relative;aspect-ratio:1/1;background:#000;border-radius:10px;overflow:hidden;cursor:pointer;border:3px solid ' + (on ? '#e8579b' : '#445'),
+          onclick: () => { if (multi) { if (on) sel.splice(i, 1); else if (sel.length < 10) sel.push(f); } else sel = [f]; draw(); } },
+          h('img', { src: furl.get(f.id), style: 'width:100%;height:100%;object-fit:contain' }),
+          on ? h('div', { style: 'position:absolute;top:4px;right:4px;min-width:26px;height:26px;border-radius:13px;background:#e8579b;color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center' }, multi ? String(i + 1) : '✓') : null);
+      }));
+      okB.disabled = multi && !sel.length;
     };
+    const okB = h('button', { class: 'btn danger', onclick: () => { m.close(); res(multi ? sel.slice() : (sel[0] || null)); } }, okLabel);
+    const m = modal([h('h3', {}, title),
+      !multi && first ? pv : null, nm,
+      cands.length > 1 ? h('div', { class: 'lsub' }, multi ? '投稿する画像をタップ（2枚以上えらぶと、まとめて1つの投稿になります）' : '画像をえらべます（タップ）') : null,
+      cands.length ? grid : null,
+      h('div', { class: 'cap', style: 'margin-top:6px' }, '投稿する内容'),
+      h('div', { style: 'max-height:24dvh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;white-space:pre-wrap;background:rgba(255,255,255,.06);border-radius:10px;padding:10px;margin:4px 0 10px;font-size:14px' }, body),
+      h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: () => { m.close(); res(false); } }, 'やめる'), okB)]);
     draw();
-    const m = modal([h('h3', {}, title), sel ? pv : null, nm, cands.length > 1 ? h('div', { class: 'lsub' }, '投稿する画像を、下からえらべます（タップ）') : null, cands.length > 1 ? thumbs : null,
-      h('p', { class: 'muted', style: 'max-height:30dvh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y' }, body),
-      h('div', { class: 'row' },
-        h('button', { class: 'btn ghost', onclick: () => { m.close(); res(false); } }, 'やめる'),
-        h('button', { class: 'btn danger', onclick: () => { m.close(); res(sel || null); } }, okLabel))]);
   });
 }
 function errMsg(e) { return e instanceof ApiError || e instanceof Error ? e.message : '不明なエラー'; }
@@ -242,7 +256,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/27-123'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/27-124'),
   ]);
 }
 
@@ -2640,16 +2654,23 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
     const caption = R.composeText('instagram', { ...c, body: bodyEl.value, hashtags: tagsEl ? tagsEl.value : c.hashtags });
     const utags = isStory || !getTags ? [] : getTags();
     const candI = (files || []).filter(f => (isStory ? f.kind === 'story' : (f.kind === 'square' || f.kind === 'flyer')) && f.mime === 'image/jpeg');
-    const got = await confirmImg(isStory ? 'Instagramのストーリーに投稿しますか？' : 'Instagramのフィードに投稿しますか？', 'すぐに公開されます(取り消しはInstagramで行います)。' + (isStory ? '\n(ストーリーには文章は付きません)' : (utags.length ? '\n写真タグ: ' + utags.map(x => '@' + x).join(' ') : '') + '\n\n' + caption), '投稿する', candI, furl, fl.id);
-    if (!got) return;
-    fl = got;
+    const got = await confirmImg(isStory ? 'Instagramのストーリーに投稿しますか？' : 'Instagramのフィードに投稿しますか？', 'すぐに公開されます(取り消しはInstagramで行います)。' + (isStory ? '\n(ストーリーには文章は付きません)' : (utags.length ? '\n写真タグ: ' + utags.map(x => '@' + x).join(' ') : '') + '\n\n' + caption), '投稿する', candI, furl, fl.id, !isStory);
+    if (!got || (Array.isArray(got) && !got.length)) return;
+    const picks = Array.isArray(got) ? got : [got];
+    fl = picks[0];
     try {
-      const bl = await (await fetch(furl.get(fl.id))).blob();
-      const b64 = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(bl); });
-      const hx = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await bl.arrayBuffer()))).slice(0, 6).map(x => x.toString(16).padStart(2, '0')).join('');
-      const m = await api.wpPublish({ mediaOnly: true, image: { name: 'ig-' + hx + '.jpg', mime: 'image/jpeg', b64 } });
-      if (!m || !m.url) throw new Error('画像を公式サイトのメディアに置けませんでした');
-      const j = await api.igpost({ action: 'post', format: isStory ? 'story' : 'feed', imageUrl: m.url, caption, userTags: utags });
+      const urls = [];
+      for (const pf of picks) {
+        const bl = await (await fetch(furl.get(pf.id))).blob();
+        const b64 = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(bl); });
+        const hx = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await bl.arrayBuffer()))).slice(0, 6).map(x => x.toString(16).padStart(2, '0')).join('');
+        const m = await api.wpPublish({ mediaOnly: true, image: { name: 'ig-' + hx + '.jpg', mime: 'image/jpeg', b64 } });
+        if (!m || !m.url) throw new Error('画像を公式サイトのメディアに置けませんでした');
+        urls.push(m.url);
+      }
+      const j = urls.length > 1
+        ? await api.igpost({ action: 'carousel', imageUrls: urls, caption })
+        : await api.igpost({ action: 'post', format: isStory ? 'story' : 'feed', imageUrl: urls[0], caption, userTags: utags });
       const hist = [...(p?.history || []), { at: new Date().toISOString(), status: 'success', url: j.url, id: j.id || '', by: state.by || null }].slice(-30);
       await api.saveLivePost(l.id, 'instagram', { status: 'success', history: hist }, state.by);
       toast(j.message, 'ok'); reload();
