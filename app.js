@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=121';
-import * as R from './rules.js?v=121';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=122';
+import * as R from './rules.js?v=122';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=121';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=122';
 // X有料会員（長文OK）かどうか。端末ごとの設定で、初期は有料会員（文字数を気にしない）
 try { R.setXPremium(localStorage.getItem('bq_x_premium') !== '0'); } catch (e) { /* 保存できなくても動く */ }
 
@@ -222,7 +222,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/11-121'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/27-122'),
   ]);
 }
 
@@ -1110,7 +1110,8 @@ async function snsView() {
   try { hist = await api.snsPosts(); } catch (e) { histOk = false; }
   if (my !== renderId) return;
 
-  const file = h('input', { type: 'file', accept: 'video/*,image/*' });
+  const file = h('input', { type: 'file', accept: 'video/*,image/*', multiple: true });
+  const manyFiles = () => file.files.length > 1;
   const prevImg = h('img', { style: 'display:none;max-width:100%;max-height:260px;border-radius:12px;margin-top:8px' });
   const isImg = () => !!(file.files[0] && /^image\//.test(file.files[0].type));
   const prev = h('video', { controls: true, muted: true, playsinline: true, style: 'display:none;width:100%;max-height:260px;border-radius:12px;margin-top:8px;background:#000' });
@@ -1283,6 +1284,7 @@ async function snsView() {
     const probs = [];
     const vidDest = ttChk.checked || ytChk.checked || igChk.checked;
     if (!f && (vidDest || !wpChk.checked)) probs.push('動画か写真を選んでください');
+    if (manyFiles()) { if ([...file.files].some(x => !/^image\//.test(x.type))) probs.push('複数選ぶときは写真だけにしてください（動画は1本ずつ）'); if (file.files.length > 10) probs.push('写真は10枚までです'); if (wpChk.checked && !igChk.checked) { /* HPは1枚目を使う */ } }
     if (isImg()) {
       if (ttChk.checked) probs.push('TikTokは動画だけ送れます（写真は選べません）');
       if (ytChk.checked) probs.push('YouTubeは動画だけ送れます（写真は選べません）');
@@ -1359,7 +1361,7 @@ async function snsView() {
     if (prev.dataset.u) URL.revokeObjectURL(prev.dataset.u);
     if (prevImg.dataset.u) URL.revokeObjectURL(prevImg.dataset.u);
     prev.dataset.u = ''; prevImg.dataset.u = '';
-    if (f && isImg()) { const u = URL.createObjectURL(f); prevImg.dataset.u = u; prevImg.src = u; prevImg.style.display = ''; prev.style.display = 'none'; prev.removeAttribute('src'); fileNote.textContent = f.name + '（写真 ' + (f.size / 1048576).toFixed(1) + 'MB）'; if (thMode.value !== 'none') { thMode.value = 'none'; thMode.dispatchEvent(new Event('change')); } }
+    if (f && isImg()) { const u = URL.createObjectURL(f); prevImg.dataset.u = u; prevImg.src = u; prevImg.style.display = ''; prev.style.display = 'none'; prev.removeAttribute('src'); fileNote.textContent = manyFiles() ? file.files.length + '枚の写真を選択中（プレビューは1枚目）。Instagramには、まとめて1つの投稿になります。HPのNEWSには1枚目を使います。' : f.name + '（写真 ' + (f.size / 1048576).toFixed(1) + 'MB）'; if (thMode.value !== 'none') { thMode.value = 'none'; thMode.dispatchEvent(new Event('change')); } }
     else if (f) { prevImg.style.display = 'none'; const u = URL.createObjectURL(f); prev.dataset.u = u; prev.src = u; prev.style.display = ''; fileNote.textContent = f.name + '（' + (f.size / 1048576).toFixed(1) + 'MB）' + (f.size > 64 * 1048576 ? ' ※TikTokには64MB以下の動画しか送れません' : ''); }
     else { prev.style.display = 'none'; prevImg.style.display = 'none'; fileNote.textContent = ''; }
     upd();
@@ -1417,7 +1419,20 @@ async function snsView() {
     if (ytPv.value !== 'private' || isSched()) postedLinks.push(['YouTube', 'https://youtu.be/' + j.id]);
     await record('youtube', { privacy: isSched() ? '予約 ' + schedAt().toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ytPv.value, ext_id: j.id, url: 'https://youtu.be/' + j.id });
   };
+  const postIgCarousel = async () => {
+    say('instagram', '写真を準備中…（' + file.files.length + '枚）');
+    const tmps = [];
+    try {
+      for (const x of [...file.files]) tmps.push(await api.snsTmpUpload(await imageBlob(x)));
+      say('instagram', 'Instagramに送信中…');
+      const out = await api.igpost({ action: 'carousel', imageUrls: tmps.map(t => t.url), caption: fullText().slice(0, 2200) });
+      say('instagram', '公開できました（' + tmps.length + '枚）');
+      if (out.url) postedLinks.push(['Instagram', out.url]);
+      await record('instagram', { privacy: '公開（写真' + tmps.length + '枚）', ext_id: out.id, url: out.url || null });
+    } finally { for (const t of tmps) api.snsTmpDel(t.path).catch(() => {}); }
+  };
   const postIgPhoto = async f => {
+    if (manyFiles()) return postIgCarousel();
     say('instagram', '写真を準備中…');
     let tmp = null;
     try {
@@ -2008,7 +2023,14 @@ function snsImageSec(l, info, conf, files, furl, reload) {
   return sec('🎨 SNS用の画像',
     fl ? null : h('p', { class: 'empty' }, '先にフライヤー画像を追加すると、ここから正方形やストーリーの画像を作れます。'),
     fl && !conf ? h('div', { class: 'with-btn', style: 'gap:8px;flex-wrap:wrap' },
-      btn('🟦 正方形を作る', () => squareMaker(ui, furl.get(fl.id), '正方形.jpg', save('square'))),
+      btn('🟦 正方形を作る', () => {
+        const fls = files.filter(f => f.kind === 'flyer' && /^image\//.test(f.mime || ''));
+        if (fls.length < 2) return squareMaker(ui, furl.get(fl.id), '正方形.jpg', save('square'));
+        const cancel = h('button', { type: 'button', class: 'btn ghost small' }, 'やめる');
+        const mm = modal([h('h3', {}, '🟦 どのフライヤーで正方形を作る？'), h('p', { class: 'hint' }, '作りたい画像をタップしてください。'),
+          h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, ...fls.map((f, i) => h('img', { src: furl.get(f.id), style: 'width:46%;max-height:240px;object-fit:contain;border-radius:10px;border:2px solid #556;cursor:pointer;background:#000', onclick: () => { mm.close ? mm.close() : mm.remove(); squareMaker(ui, furl.get(f.id), '正方形.jpg', save('square')); } }))), cancel]);
+        cancel.onclick = () => { mm.close ? mm.close() : mm.remove(); };
+      }),
       btn('📱 ストーリー下地を作る', () => storyMaker(ui, furl.get(fl.id), sqf ? furl.get(sqf.id) : null, {
         ymd: date,
         def: { head: R.snsHeadOf(ml) || '【LIVE INFO】', title: ml.title, date: R.fmtDateShort(date), venue: R.venuePlainName(ml), performers: R.performersOf(ml), ticket: ml.ticketPrice || '', drink: ml.drinkFee || '' },
