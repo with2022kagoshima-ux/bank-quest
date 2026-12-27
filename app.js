@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=122';
-import * as R from './rules.js?v=122';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=123';
+import * as R from './rules.js?v=123';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=122';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=123';
 // X有料会員（長文OK）かどうか。端末ごとの設定で、初期は有料会員（文字数を気にしない）
 try { R.setXPremium(localStorage.getItem('bq_x_premium') !== '0'); } catch (e) { /* 保存できなくても動く */ }
 
@@ -64,6 +64,26 @@ function confirmBox(title, body, okLabel) {
         h('button', { class: 'btn ghost', onclick: () => { m.close(); res(false); } }, 'やめる'),
         h('button', { class: 'btn danger', onclick: () => { m.close(); res(true); } }, okLabel)),
     ]);
+  });
+}
+const imgLabel = f => f.name || (f.kind === 'story' ? 'ストーリー' : f.kind === 'square' ? '正方形' : 'フライヤー');
+// 画像をえらんで、プレビューを見ながら確認する（えらんだ画像、またはキャンセルなら false を返す）
+function confirmImg(title, body, okLabel, cands, furl, defId) {
+  return new Promise(res => {
+    let sel = cands.find(f => f.id === defId) || cands[0] || null;
+    const pv = h('img', { style: 'width:100%;max-height:36dvh;object-fit:contain;border-radius:10px;background:#000;margin-top:6px' });
+    const nm = h('div', { class: 'lsub' });
+    const thumbs = h('div', { style: 'display:flex;gap:8px;overflow-x:auto;margin-top:8px' });
+    const draw = () => {
+      if (sel) { pv.src = furl.get(sel.id); nm.textContent = '画像: ' + imgLabel(sel); } else nm.textContent = '画像: なし';
+      thumbs.replaceChildren(...cands.map(f => h('img', { src: furl.get(f.id), title: imgLabel(f), style: 'height:64px;border-radius:8px;cursor:pointer;flex:none;border:3px solid ' + (sel && f.id === sel.id ? '#e8579b' : 'transparent'), onclick: () => { sel = f; draw(); } })));
+    };
+    draw();
+    const m = modal([h('h3', {}, title), sel ? pv : null, nm, cands.length > 1 ? h('div', { class: 'lsub' }, '投稿する画像を、下からえらべます（タップ）') : null, cands.length > 1 ? thumbs : null,
+      h('p', { class: 'muted', style: 'max-height:30dvh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y' }, body),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn ghost', onclick: () => { m.close(); res(false); } }, 'やめる'),
+        h('button', { class: 'btn danger', onclick: () => { m.close(); res(sel || null); } }, okLabel))]);
   });
 }
 function errMsg(e) { return e instanceof ApiError || e instanceof Error ? e.message : '不明なエラー'; }
@@ -222,7 +242,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/27-122'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/27-123'),
   ]);
 }
 
@@ -2514,8 +2534,11 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
   const sendX = async (c, p, bodyEl, tagsEl) => {
     if (block) { toast(block, 'err'); return; }
     const text = R.composeText('x', { ...c, body: bodyEl.value, hashtags: tagsEl ? tagsEl.value : c.hashtags });
-    const fl = [...(files || [])].reverse().find(f => f.kind === 'square' && /^image\//.test(f.mime || '')) || (files || []).find(f => f.kind === 'flyer' && /^image\//.test(f.mime || ''));
-    if (!(await confirmBox('Xに投稿しますか？', 'すぐに公開されます(取り消しはXで行います)。\n画像: ' + (fl ? (fl.name || (fl.kind === 'square' ? '正方形' : 'フライヤー')) : 'なし') + '\n\n' + text, '投稿する'))) return;
+    const defF = [...(files || [])].reverse().find(f => f.kind === 'square' && /^image\//.test(f.mime || '')) || (files || []).find(f => f.kind === 'flyer' && /^image\//.test(f.mime || ''));
+    const candX = (files || []).filter(f => (f.kind === 'square' || f.kind === 'flyer') && /^image\//.test(f.mime || ''));
+    const got = await confirmImg('Xに投稿しますか？', 'すぐに公開されます(取り消しはXで行います)。\n\n' + text, '投稿する', candX, furl, defF && defF.id);
+    if (got === false) return;
+    const fl = got;
     try {
       let image;
       if (fl) {
@@ -2562,16 +2585,23 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
     const fmt = h('select', { class: 'sel' }, h('option', { value: 'feed' }, 'フィード(正方形/フライヤー・文章・写真タグ)'), h('option', { value: 'story' }, 'ストーリー(画像のみ)'));
     const when = h('input', { type: 'datetime-local', value: relIn.value || (d0.getFullYear() + '-' + pad(d0.getMonth() + 1) + '-' + pad(d0.getDate()) + 'T19:00') });
     const prev = h('p', { class: 'muted', style: 'max-height:40dvh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y' });
-    const draw = () => { const st = fmt.value === 'story'; const fl = igFile(st); prev.textContent = '画像: ' + (fl ? (fl.name || (st ? 'ストーリー' : '正方形/フライヤー')) : '（まだありません）') + (st ? '\n(ストーリーには文章は付きません)' : (utags.length ? '\n写真タグ: ' + utags.map(x => '@' + x).join(' ') : '') + '\n\n' + caption); };
-    fmt.addEventListener('change', draw); draw();
+    let chosenId = null;
+    const candS = st => (files || []).filter(f => (st ? f.kind === 'story' : (f.kind === 'square' || f.kind === 'flyer')) && /^image\//.test(f.mime || ''));
+    const pickFl = st => candS(st).find(f => f.id === chosenId) || igFile(st);
+    const pvImg = h('img', { style: 'width:100%;max-height:30dvh;object-fit:contain;border-radius:10px;background:#000' });
+    const thS = h('div', { style: 'display:flex;gap:8px;overflow-x:auto;margin:6px 0' });
+    const drawImgs = () => { const st = fmt.value === 'story'; const cur = pickFl(st); const cs = candS(st); pvImg.style.display = cur ? '' : 'none'; if (cur) pvImg.src = furl.get(cur.id);
+      thS.replaceChildren(...(cs.length > 1 ? cs.map(f => h('img', { src: furl.get(f.id), title: imgLabel(f), style: 'height:56px;border-radius:8px;cursor:pointer;flex:none;border:3px solid ' + (cur && f.id === cur.id ? '#e8579b' : 'transparent'), onclick: () => { chosenId = f.id; drawImgs(); draw(); } })) : [])); };
+    const draw = () => { const st = fmt.value === 'story'; const fl = pickFl(st); prev.textContent = '画像: ' + (fl ? imgLabel(fl) : '（まだありません）') + (st ? '\n(ストーリーには文章は付きません)' : (utags.length ? '\n写真タグ: ' + utags.map(x => '@' + x).join(' ') : '') + '\n\n' + caption); };
+    fmt.addEventListener('change', () => { draw(); drawImgs(); }); draw(); drawImgs();
     const m = modal([
       h('h3', {}, 'Instagramに予約投稿'),
       h('p', { class: 'muted' }, '指定した時刻に自動で公開します（1分ごとに確認するので、数分ずれることがあります）。公開されるまで、ここから取り消せます。'),
-      field('投稿の種類', fmt), field('公開する日時', when), prev,
+      field('投稿の種類', fmt), pvImg, thS, field('公開する日時', when), prev,
       h('div', { class: 'row' },
         h('button', { class: 'btn ghost', onclick: () => m.close() }, 'やめる'),
         h('button', { class: 'btn', onclick: async () => {
-          const isStory = fmt.value === 'story'; const fl = igFile(isStory);
+          const isStory = fmt.value === 'story'; const fl = pickFl(isStory);
           const at = new Date(when.value);
           if (!when.value || isNaN(at)) { toast('日時を入れてください', 'err'); return; }
           if (at.getTime() < Date.now() + 2 * 60000) { toast('2分以上先の日時にしてください', 'err'); return; }
@@ -2602,14 +2632,17 @@ function announcePane(l, info, conf, posts, reload, files, furl) {
   const sendIg = async (c, p, bodyEl, tagsEl, format, getTags) => {
     if (block) { toast(block, 'err'); return; }
     const isStory = format === 'story';
-    const fl = isStory
+    let fl = isStory
       ? [...(files || [])].reverse().find(f => f.kind === 'story' && /^image\//.test(f.mime || ''))
       : ([...(files || [])].reverse().find(f => f.kind === 'square' && /^image\//.test(f.mime || '')) || (files || []).find(f => f.kind === 'flyer' && /^image\//.test(f.mime || '')));
     if (!fl) { toast(isStory ? '先に「ストーリー下地を作る」でストーリー画像を作ってください' : '先に正方形(またはフライヤー)の画像を用意してください', 'err'); return; }
     if (fl.mime !== 'image/jpeg') { toast('Instagramに送れるのはJPEG画像だけです。この画像はJPEGではありません', 'err'); return; }
     const caption = R.composeText('instagram', { ...c, body: bodyEl.value, hashtags: tagsEl ? tagsEl.value : c.hashtags });
     const utags = isStory || !getTags ? [] : getTags();
-    if (!(await confirmBox(isStory ? 'Instagramのストーリーに投稿しますか？' : 'Instagramのフィードに投稿しますか？', 'すぐに公開されます(取り消しはInstagramで行います)。\n画像: ' + (fl.name || (fl.kind === 'story' ? 'ストーリー' : fl.kind === 'square' ? '正方形' : 'フライヤー')) + (isStory ? '\n(ストーリーには文章は付きません)' : (utags.length ? '\n写真タグ: ' + utags.map(x => '@' + x).join(' ') : '') + '\n\n' + caption), '投稿する'))) return;
+    const candI = (files || []).filter(f => (isStory ? f.kind === 'story' : (f.kind === 'square' || f.kind === 'flyer')) && f.mime === 'image/jpeg');
+    const got = await confirmImg(isStory ? 'Instagramのストーリーに投稿しますか？' : 'Instagramのフィードに投稿しますか？', 'すぐに公開されます(取り消しはInstagramで行います)。' + (isStory ? '\n(ストーリーには文章は付きません)' : (utags.length ? '\n写真タグ: ' + utags.map(x => '@' + x).join(' ') : '') + '\n\n' + caption), '投稿する', candI, furl, fl.id);
+    if (!got) return;
+    fl = got;
     try {
       const bl = await (await fetch(furl.get(fl.id))).blob();
       const b64 = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(bl); });
