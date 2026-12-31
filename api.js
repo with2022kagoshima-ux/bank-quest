@@ -370,7 +370,7 @@ const real = {
   snsPosts: async () => (await rest('sns_posts?select=*&order=created_at.desc&limit=100')) || [],
   async snsPostAdd(row) { await rest('sns_posts', { method: 'POST', prefer: 'return=minimal', body: row }); },
   async snsPostDel(id) { await rest('sns_posts?id=eq.' + encodeURIComponent(id), { method: 'DELETE', prefer: 'return=minimal' }); },
-  async saveLiveInfo(id, patch) { await rest(`lives?id=eq.${id}`, { method: 'PATCH', prefer: 'return=minimal', body: patch }); },
+  async saveLiveInfo(id, patch) { await rest(`lives?id=eq.${id}`, { method: 'PATCH', prefer: 'return=minimal', body: patch }); if ('official_title' in patch || 'open_time' in patch || 'start_time' in patch || 'end_time' in patch || 'performers' in patch || 'ticket_price' in patch || 'reserve_url' in patch) real.gcalSync(id); },
   async lives() {
     const [rows, vs, ls] = await Promise.all([
       rest('v_live_profit?select=*&order=live_date.desc'),
@@ -414,11 +414,13 @@ const real = {
   async addLive(f) {
     const venue_id = await real._venueId(f.venue, f.prefecture);
     const r = await rest('lives', { method: 'POST', prefer: 'return=representation', body: { live_date: f.date, event_name: f.name, kind: f.kind, prefecture: f.prefecture || null, venue_id, memo: f.memo || null, created_by: f.by } });
+    real.gcalSync(r[0].id);
     return r[0].id;
   },
   async saveLive(id, f) {
     const venue_id = await real._venueId(f.venue, f.prefecture);
     await rest(`lives?id=eq.${id}`, { method: 'PATCH', prefer: 'return=minimal', body: { live_date: f.date, event_name: f.name, kind: f.kind, prefecture: f.prefecture || null, venue_id, memo: f.memo || null } });
+    real.gcalSync(id);
   },
   setLiveStatus: (id, st) => rest(`lives?id=eq.${id}`, { method: 'PATCH', prefer: 'return=minimal',
     body: st.confirm ? { status: 'confirmed', confirmed_at: new Date().toISOString(), confirmed_by: st.by, score: st.score } : { status: 'draft', confirmed_at: null, confirmed_by: null, score: null } }),
@@ -480,6 +482,51 @@ const real = {
     if (r.status === 404) throw new ApiError('Googleフォーム連携の中継(Edge Function)がまだ設置されていません', 'api');
     if (!j.ok) throw new ApiError(j.message || 'Googleフォームでエラーが発生しました', 'api');
     return j;
+  },
+  async gcal(body) {
+    const s = await freshSession();
+    let r;
+    try { r = await fetch(`${C.url}/functions/v1/gcal`, { method: 'POST', headers: { apikey: C.key, Authorization: `Bearer ${s.access}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
+    catch { throw new ApiError('通信できません。電波のある場所でもう一度お試しください。', 'net'); }
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 404) throw new ApiError('Googleカレンダー連携の中継(Edge Function)がまだ設置されていません', 'api');
+    if (!j.ok) throw new ApiError(j.message || 'Googleカレンダーでエラーが発生しました', 'api');
+    return j;
+  },
+  // ライブ1件分をGoogleカレンダー用の形にする
+  _gcalPayload(r) {
+    const t = x => String(x || '').slice(0, 5);
+    const ann = r.ann && typeof r.ann === 'object' ? r.ann : {};
+    const lines = [];
+    if (r.open_time || r.start_time) lines.push('開場 ' + (t(r.open_time) || '-') + ' / 開演 ' + (t(r.start_time) || '-'));
+    if (r.ticket_price) lines.push('チケット ' + r.ticket_price);
+    if (r.performers) lines.push('出演 ' + String(r.performers).replace(/\s*\n\s*/g, ' / '));
+    if (r.reserve_url) lines.push('予約 ' + r.reserve_url);
+    if (ann.venueAddress) lines.push('住所 ' + ann.venueAddress);
+    if (r.memo) lines.push(String(r.memo));
+    lines.push('(バンクエから自動で反映)');
+    const v = r.venue && r.venue.name ? r.venue.name : '';
+    return { id: r.id, date: String(r.live_date).slice(0, 10), title: r.official_title || r.event_name || 'ライブ', location: [v, ann.venueAddress].filter(Boolean).join(' '), open: t(r.open_time), start: t(r.start_time), end: t(r.end_time), description: lines.join('\n') };
+  },
+  async _gcalRow(id) {
+    const q = 'lives?select=id,event_name,live_date,memo,official_title,open_time,start_time,end_time,performers,ticket_price,reserve_url,ann,venue:venues(name)';
+    return (await rest(`${q}&id=eq.${id}`))[0];
+  },
+  // 失敗しても本体の保存は止めない。「まだ連携していません」は静かに無視する
+  async gcalSync(id) {
+    try {
+      const r = await real._gcalRow(id); if (!r || !r.live_date) return;
+      if (String(r.live_date).slice(0, 10) < new Date(Date.now() - 86400000 * 2).toISOString().slice(0, 10)) return;
+      await real.gcal({ action: 'upsert', live: real._gcalPayload(r) });
+      real.gcalErr = '';
+    } catch (e) { const m = String((e && e.message) || e); real.gcalErr = /まだ連携していません|設置されていません/.test(m) ? '' : m; }
+  },
+  async gcalSyncAll() {
+    const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+    const q = 'lives?select=id,event_name,live_date,memo,official_title,open_time,start_time,end_time,performers,ticket_price,reserve_url,ann,venue:venues(name)';
+    const rows = await rest(`${q}&live_date=gte.${today}&order=live_date.asc&limit=200`);
+    if (!rows.length) return { ok: true, message: '今日以降のライブがありません', count: 0 };
+    return real.gcal({ action: 'upsertMany', lives: rows.map(r => real._gcalPayload(r)) });
   },
   async ytpost(body) {
     const s = await freshSession();
@@ -779,6 +826,9 @@ const SG = [{ id: 's1', title: 'ウィズ', kind: 'original', artist: null, alia
     async xpost(b) { await wait(); if (b.action === 'connect') return { ok: true, url: '#/home' }; return { ok: true, id: '1', url: 'https://x.com/', message: b.action === 'check' ? 'X「@demo」として接続できました' : 'Xに投稿しました(デモ)' }; },
     async ytpost(b) { await wait(); if (b.action === 'connect') return { ok: true, url: '#/home' }; return { ok: true, message: 'YouTubeと連携できています(デモ)', uploadUrl: '' }; },
     async ttpost(b) { await wait(); if (b.action === 'connect') return { ok: true, url: '#/home' }; return { ok: true, message: 'TikTokと連携できています(デモ)', uploadUrl: '' }; },
+    async gcal(b) { await wait(); if (b.action === 'connect') return { ok: true, url: '#/home' }; if (b.action === 'status') return { ok: true, connected: false }; return { ok: true, message: 'デモでは反映しません' }; },
+    async gcalSync() {},
+    async gcalSyncAll() { await wait(); return { ok: true, message: 'デモでは反映しません', count: 0 }; },
     async gforms(b) { await wait(); if (b.action === 'connect') return { ok: true, url: '#/home' }; return { ok: true, message: b.action === 'check' ? 'フォーム「デモ」を読み取れました(質問 3 件)' : 'フォームに追加しました(デモ)', url: 'https://docs.google.com/forms/', id: 'x' }; },
     async wpPublish(b) { await wait(); if (b.mediaOnly) return { ok: true, id: '1', url: 'https://example.com/flyer.jpg' }; if (b.probe) return { ok: true, exists: false }; return b.check ? { ok: true, message: 'WordPress「デモ」として接続できました' } : { ok: true, id: '1', status: b.publish ? 'publish' : 'draft', url: 'https://example.com/?p=1', message: b.publish ? '公式サイトに公開しました(デモ)' : '公式サイトに下書きを作成しました(デモ)' }; },
     async baseSync(action) {

@@ -1,8 +1,8 @@
 // Wiθ MONEY — 画面
-import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=124';
-import * as R from './rules.js?v=124';
+import { api, DEMO, ApiError, ymd, queued, flushQueue } from './api.js?v=125';
+import * as R from './rules.js?v=125';
 import { squareMaker, storyMaker } from './snsmk.js?v=92';
-import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=124';
+import { decodeCsv, sha256, parseAir, keyOf, autoMatch, isOvernight } from './air.js?v=125';
 // X有料会員（長文OK）かどうか。端末ごとの設定で、初期は有料会員（文字数を気にしない）
 try { R.setXPremium(localStorage.getItem('bq_x_premium') !== '0'); } catch (e) { /* 保存できなくても動く */ }
 
@@ -256,7 +256,7 @@ function openMenu() {
     DEMO ? h('p', { class: 'muted' }, 'デモ表示中（架空のデータ・保存されません）') :
       h('button', { class: 'btn ghost', onclick: () => { api.logout(); m.close(); location.hash = '#/login'; } }, 'ログアウト'),
     legalLinks(),
-    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/27-124'),
+    h('p', { class: 'ver' }, 'Wiθ BANK QUEST  ・ 版 12/27-125'),
   ]);
 }
 
@@ -357,6 +357,7 @@ async function homeView() {
     const pend = queued();
     const claims = await api.claims().catch(() => []);
     const bd = DEMO ? 0 : daysSince(lastBackup());
+    const nextLives = await api.lives().then(ls => { const t = ymd(); return ls.filter(l => String(l.live_date).slice(0, 10) >= t).sort((a, b) => String(a.live_date).localeCompare(String(b.live_date))).slice(0, 3); }).catch(() => []);
     const payable = d.balances.reduce((s, b) => s + b.withi_owes, 0);
     const recv = d.balances.reduce((s, b) => s + b.owes_withi, 0);
     const btn = (cls, ico, label, href, sub) => h(href ? 'a' : 'div', { class: 'qa ' + cls + (href ? '' : ' soon'), href }, h('span', { class: 'qa-ico' }, ico), h('span', { class: 'qa-label' }, label), sub ? h('span', { class: 'qa-sub' }, sub) : null);
@@ -373,6 +374,9 @@ async function homeView() {
             h('button', { class: 'undo', onclick: async () => { if (await confirmBox('今回はとばす？', `${r.name} ${dshow(r.next_due)} 分は記録せず、次の回に進めます。`, 'とばす')) { try { await api.postRecurring({ rule: r.id, date: String(r.next_due).slice(0, 10), skip: true, by: state.by }); homeView(); } catch (e) { toast(errMsg(e), 'err'); } } } }, 'とばす'))))) : null,
       !DEMO && (bd == null || bd >= 30) ? h('a', { class: 'card', href: '#/backup', style: 'display:block' }, h('div', { class: 'cap' }, '💾 バックアップ'), h('p', { class: 'hint' }, bd == null ? 'まだバックアップを作っていません。タップして作る' : `最後のバックアップから${bd}日たっています。タップして作る`)) : null,
       h('section', { class: 'card fund' }, h('div', { class: 'cap' }, '💰 現在のWiθ資金'), h('div', { class: 'big' + (d.fund < 0 ? ' neg' : '') }, yen(d.fund))),
+      nextLives.length ? h('section', { class: 'card' }, h('div', { class: 'cap' }, '📅 次の予定'),
+        ...nextLives.map(l => h('a', { class: 'brow', href: '#/live?id=' + l.id, style: 'text-decoration:none;color:inherit' }, h('span', {}, dshow(l.live_date).slice(5) + '(' + '日月火水木金土'[new Date(String(l.live_date).slice(0, 10) + 'T00:00:00').getDay()] + ')  ' + (l.event_name || ''), l.venue_name ? h('small', { style: 'display:block;color:var(--muted)' }, l.venue_name) : null),
+          h('span', {}, (d => d === 0 ? '今日' : 'あと' + d + '日')(dayDiff(String(l.live_date).slice(0, 10), ymd())))))) : null,
       baseCard(d, homeView),
       h('section', { class: 'card' }, h('div', { class: 'cap' }, '📈 THIS MONTH'),
         h('div', { class: 'trio' },
@@ -3676,6 +3680,21 @@ async function analysisView() {
   draw();
 }
 
+function gcalCard() {
+  const box = h('section', { class: 'card' }, h('div', { class: 'cap' }, '📅 Googleカレンダー連携'), h('p', { class: 'hint' }, '読み込み中…'));
+  const draw = async () => {
+    let st; try { st = await api.gcal({ action: 'status' }); } catch (e) { box.replaceChildren(h('div', { class: 'cap' }, '📅 Googleカレンダー連携'), h('p', { class: 'hint' }, errMsg(e))); return; }
+    const connect = h('button', { class: 'btn small', onclick: async () => { try { const j = await api.gcal({ action: 'connect' }); location.href = j.url; } catch (e) { toast(errMsg(e), 'err'); } } }, st.connected ? '🔗 つなぎ直す' : '🔗 Googleカレンダーと連携する');
+    box.replaceChildren(h('div', { class: 'cap' }, '📅 Googleカレンダー連携'),
+      h('p', { class: 'hint' }, st.connected ? `連携中: ${st.email || ''}。ライブを登録・変更すると、Googleカレンダーにも自動で入ります(前日と1時間前に通知)。` : 'ライブを登録・変更すると、自動でGoogleカレンダーに入るようにできます。'),
+      h('div', { class: 'row', style: 'display:flex;gap:8px;flex-wrap:wrap' }, connect,
+        st.connected ? h('button', { class: 'btn small ghost', onclick: async (ev) => { ev.target.disabled = true; try { const j = await api.gcalSyncAll(); toast(j.message || '反映しました', 'ok'); } catch (e) { toast(errMsg(e), 'err'); } ev.target.disabled = false; } }, '今日以降のライブを全部反映') : null,
+        st.connected ? h('button', { class: 'btn small ghost', onclick: async () => { if (!(await confirmBox('連携を解除する？', 'Googleカレンダーに入れた予定はそのまま残ります。', '解除する'))) return; try { await api.gcal({ action: 'disconnect' }); toast('解除しました', 'ok'); draw(); } catch (e) { toast(errMsg(e), 'err'); } } }, '解除') : null));
+  };
+  draw();
+  return box;
+}
+
 function manageView() {
   ++renderId;
   const lb = lastBackup(); const d = daysSince(lb);
@@ -3686,6 +3705,7 @@ function manageView() {
     row('⭐', 'テンプレート', 'よく使う入力を1タップで呼び出す', '#/templates'),
     row('🛒', 'BASE連携', 'BASEの商品との紐づけ・在庫の反映', '#/base'),
     row('📥', 'Airレジ売上(月ごとにまとめて取り込む)', 'ふだんはライブの画面から取り込めます。日ごとのひも付けの確認はここ', '#/air'),
+    gcalCard(),
     row('💾', 'バックアップ', lb ? `最後に作った日: ${dshow(lb)}（${d}日前）` : 'まだ作っていません', '#/backup'))));
 }
 
