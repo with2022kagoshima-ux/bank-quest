@@ -347,6 +347,7 @@ const real = {
     catch { throw new ApiError('通信できません。電波のある場所でもう一度お試しください。', 'net'); }
     if (!r.ok) { const j = await r.json().catch(() => ({})); throw new ApiError(/size|too large|exceed/i.test(j.message || '') ? 'ファイルが大きすぎます(10MBまで)' : (j.message || 'ファイルを保存できませんでした'), 'api'); }
     await rest('live_files', { method: 'POST', prefer: 'return=minimal', body: { live_id: liveId, kind, path, name: file.name || null, mime: file.type, created_by: by } });
+    if (kind === 'flyer') real.gcalSync(liveId);
   },
   async liveFileUrl(path, expires = 3600) {
     const s = await freshSession();
@@ -494,7 +495,7 @@ const real = {
     return j;
   },
   // ライブ1件分をGoogleカレンダー用の形にする
-  _gcalPayload(r) {
+  _gcalPayload(r, flyer) {
     const t = x => String(x || '').slice(0, 5);
     const ann = r.ann && typeof r.ann === 'object' ? r.ann : {};
     const lines = [];
@@ -503,10 +504,19 @@ const real = {
     if (r.performers) lines.push('出演 ' + String(r.performers).replace(/\s*\n\s*/g, ' / '));
     if (r.reserve_url) lines.push('予約 ' + r.reserve_url);
     if (ann.venueAddress) lines.push('住所 ' + ann.venueAddress);
+    if (flyer) lines.push('フライヤー ' + flyer);
     if (r.memo) lines.push(String(r.memo));
     lines.push('(バンクエから自動で反映)');
     const v = r.venue && r.venue.name ? r.venue.name : '';
     return { id: r.id, date: String(r.live_date).slice(0, 10), title: (() => { const pf = String(r.prefecture || (r.venue && r.venue.prefecture) || '').trim().replace(/^(東京)都$|^(京都|大阪)府$/, (m, a, b) => a || b).replace(/県$/, ''); const nm = String(r.event_name || r.official_title || '').trim(); return [pf, v, nm ? '"' + nm + '"' : ''].filter(Boolean).join(' ') || 'ライブ'; })(), location: [v, ann.venueAddress].filter(Boolean).join(' '), open: t(r.open_time), start: t(r.start_time), end: t(r.end_time), description: lines.join('\n') };
+  },
+  async _flyerLinks(ids) {
+    const out = {};
+    try {
+      const fs = await rest(`live_files?select=live_id,kind,path,mime&kind=eq.flyer&live_id=in.(${ids.join(',')})&order=created_at`);
+      for (const f of fs) { if (out[f.live_id] || !/^image\//.test(f.mime || '')) continue; try { out[f.live_id] = await real.liveFileUrl(f.path, 31536000); } catch { /* 画像リンクが作れなくても予定は入れる */ } }
+    } catch { /* ignore */ }
+    return out;
   },
   async _gcalRow(id) {
     const q = 'lives?select=id,event_name,prefecture,live_date,memo,official_title,open_time,start_time,end_time,performers,ticket_price,reserve_url,ann,venue:venues(name,prefecture)';
@@ -517,7 +527,7 @@ const real = {
     try {
       const r = await real._gcalRow(id); if (!r || !r.live_date) return;
       if (String(r.live_date).slice(0, 10) < new Date(Date.now() - 86400000 * 2).toISOString().slice(0, 10)) return;
-      await real.gcal({ action: 'upsert', live: real._gcalPayload(r) });
+      const fl = await real._flyerLinks([r.id]); await real.gcal({ action: 'upsert', live: real._gcalPayload(r, fl[r.id]) });
       real.gcalErr = '';
     } catch (e) { const m = String((e && e.message) || e); real.gcalErr = /まだ連携していません|設置されていません/.test(m) ? '' : m; }
   },
@@ -526,7 +536,7 @@ const real = {
     const q = 'lives?select=id,event_name,prefecture,live_date,memo,official_title,open_time,start_time,end_time,performers,ticket_price,reserve_url,ann,venue:venues(name,prefecture)';
     const rows = await rest(`${q}&live_date=gte.${today}&order=live_date.asc&limit=200`);
     if (!rows.length) return { ok: true, message: '今日以降のライブがありません', count: 0 };
-    return real.gcal({ action: 'upsertMany', lives: rows.map(r => real._gcalPayload(r)) });
+    const fl = await real._flyerLinks(rows.map(r => r.id)); return real.gcal({ action: 'upsertMany', lives: rows.map(r => real._gcalPayload(r, fl[r.id])) });
   },
   async ytpost(body) {
     const s = await freshSession();
