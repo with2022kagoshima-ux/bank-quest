@@ -506,10 +506,10 @@ const real = {
     if (r.memo) lines.push(String(r.memo));
     lines.push('(バンクエから自動で反映)');
     const v = r.venue && r.venue.name ? r.venue.name : '';
-    return { id: r.id, date: String(r.live_date).slice(0, 10), title: r.official_title || r.event_name || 'ライブ', location: [v, ann.venueAddress].filter(Boolean).join(' '), open: t(r.open_time), start: t(r.start_time), end: t(r.end_time), description: lines.join('\n') };
+    return { id: r.id, date: String(r.live_date).slice(0, 10), title: (() => { const pf = String(r.prefecture || (r.venue && r.venue.prefecture) || '').trim().replace(/^(東京)都$|^(京都|大阪)府$/, (m, a, b) => a || b).replace(/県$/, ''); const nm = String(r.event_name || r.official_title || '').trim(); return [pf, v, nm ? '"' + nm + '"' : ''].filter(Boolean).join(' ') || 'ライブ'; })(), location: [v, ann.venueAddress].filter(Boolean).join(' '), open: t(r.open_time), start: t(r.start_time), end: t(r.end_time), description: lines.join('\n') };
   },
   async _gcalRow(id) {
-    const q = 'lives?select=id,event_name,live_date,memo,official_title,open_time,start_time,end_time,performers,ticket_price,reserve_url,ann,venue:venues(name)';
+    const q = 'lives?select=id,event_name,prefecture,live_date,memo,official_title,open_time,start_time,end_time,performers,ticket_price,reserve_url,ann,venue:venues(name,prefecture)';
     return (await rest(`${q}&id=eq.${id}`))[0];
   },
   // 失敗しても本体の保存は止めない。「まだ連携していません」は静かに無視する
@@ -523,7 +523,7 @@ const real = {
   },
   async gcalSyncAll() {
     const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
-    const q = 'lives?select=id,event_name,live_date,memo,official_title,open_time,start_time,end_time,performers,ticket_price,reserve_url,ann,venue:venues(name)';
+    const q = 'lives?select=id,event_name,prefecture,live_date,memo,official_title,open_time,start_time,end_time,performers,ticket_price,reserve_url,ann,venue:venues(name,prefecture)';
     const rows = await rest(`${q}&live_date=gte.${today}&order=live_date.asc&limit=200`);
     if (!rows.length) return { ok: true, message: '今日以降のライブがありません', count: 0 };
     return real.gcal({ action: 'upsertMany', lives: rows.map(r => real._gcalPayload(r)) });
